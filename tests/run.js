@@ -184,9 +184,24 @@ function checkRoute(result, label) {
 checkRoute(cableDraw, "шкаф");
 checkRoute(kitchen, "кухня");
 checkRoute(custom, "вырезанный угол");
-const multi = WF.calculate({ length: 6, width: 5, system: "cable", goal: "main", covering: "tile", screed: "yes", brand: "either" });
+const multi = WF.calculate({ length: 6, width: 5, system: "cable", goal: "main", covering: "tile", screed: "yes", brand: "either", allowMultipleCable: true });
 checkRoute(multi, "несколько кабельных секций");
 assert(multi.best.pieceCount > 1, "большая комната требует нескольких секций");
+
+const bathWithVanity = Object.assign({}, WF.EXAMPLES.bath, {
+  system: "cable",
+  obstacles: [
+    { name: "Ванна", x: 0.25, y: 0.35, w: 1.7, h: 0.7 },
+    { name: "Тумба", x: 1.35, y: 1.55, w: 0.92, h: 0.45 }
+  ]
+});
+const singleBath = WF.calculate(bathWithVanity);
+checkRoute(singleBath, "ванная с тумбой, один кабель");
+assert(singleBath.best && singleBath.best.pieceCount === 1 && !singleBath.best.needsScreed, "одна секция с одним стартом без стяжки");
+assert(singleBath.options.filter(function (opt) { return opt.type === "cable"; }).every(function (opt) { return opt.pieceCount === 1; }),
+  "выбор альтернативы не добавляет вторую секцию");
+assert(singleBath.warnings.some(function (warning) { return warning.text.includes("% доступной площади"); }),
+  "видно, какую часть зоны рассчитано греть короткой секцией");
 
 const editing = {
   length: 4.5, width: 3.5, covering: "tile", system: "cable", screed: "yes",

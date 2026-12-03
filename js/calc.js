@@ -218,6 +218,7 @@
       goal: src.goal === "main" ? "main" : "comfort",
       covering: covering,
       system: ["mat", "cable", "film"].indexOf(src.system) >= 0 ? src.system : "auto",
+      allowMultipleCable: src.allowMultipleCable === true,
       brand: src.brand === "grandmeyer" || src.brand === "either" ? src.brand : "warmehaus",
       screed: src.screed === "yes" || src.screed === "no" ? src.screed : "unknown",
       exposure: ["two", "all", "none"].indexOf(src.exposure) >= 0 ? src.exposure : (room === "balcony" ? "all" : "one"),
@@ -543,8 +544,10 @@
   }
 
   function buildCable(line, ctx) {
+    if (line.needsScreed && ctx.input.screed === "no") return null;
     const trials = [];
-    const maxN = Math.min(8, Math.max(1, Math.ceil(ctx.area / 1.2)));
+    const maxN = ctx.input.allowMultipleCable ? Math.min(8, Math.max(1, Math.ceil(ctx.area / 1.2))) : 1;
+    const minCovered = Math.min(ctx.area * (maxN === 1 ? 0.30 : 0.45), ctx.area - 0.12);
     for (let n = 1; n <= maxN; n++) {
       for (const section of line.products) {
         const maxStep = Math.min(line.stepMax, 100 * ctx.area / (n * section.length));
@@ -552,7 +555,7 @@
           const covered = n * section.length * step / 100;
           const q = section.power * n / covered;
           if (q > ctx.covering.hardMaxQ + 1 || q < 80) continue;
-          if (covered < Math.min(ctx.area * 0.45, ctx.area - 0.12)) continue;
+          if (covered < minCovered) continue;
           const heatPenalty = ctx.input.goal === "main" ? Math.max(0, ctx.loss.watts - Math.min(ctx.qSurface, q * ctx.eta) * covered) / 25 : 0;
           const rank = Math.abs(q - ctx.targetQ) + (1 - covered / ctx.area) * 100 + (n - 1) * 12 + heatPenalty;
           trials.push({ rank: rank, section: section, n: n, step: step, covered: covered, q: q });
@@ -1102,7 +1105,9 @@
     options.sort(function (a, b) { return b.score - a.score; });
 
     const warnings = extraWarnings(input, covering, loss, area);
-    if (input.system !== "auto" && options.length && options[0].type !== input.system) {
+    if (input.system === "cable" && !input.allowMultipleCable && !options.some(function (opt) { return opt.type === "cable"; })) {
+      warnings.unshift({ level: "warn", text: "Под эти условия не удалось подобрать одну кабельную секцию. Чтобы рассчитать несколько секций, включите их в разделе «Чем греть»." });
+    } else if (input.system !== "auto" && options.length && options[0].type !== input.system) {
       warnings.unshift({ level: "warn", text: "Выбранный тип под эти вводные не проходит ограничения покрытия или шаг. Показан ближайший рабочий вариант." });
     }
 
@@ -1130,6 +1135,9 @@
     }
 
     const best = present(options[0], ctx);
+    if (best.type === "cable" && best.pieceCount === 1 && best.covered < area * 0.45) {
+      warnings.push({ level: "warn", text: "Одна секция покрывает около " + ru(best.covered / area * 100, 0) + "% доступной площади. Остальная зона останется без кабеля." });
+    }
     if (!best.geometry.sensor) warnings.push({ level: "warn", text: "На схеме не найдено место для датчика между витками. Проверьте его положение при проектировании." });
     if (input.sensor && best.geometry.sensor && Math.hypot(input.sensor.x - best.geometry.sensor.x, input.sensor.y - best.geometry.sensor.y) > 0.12) {
       warnings.push({ level: "warn", text: "Датчик перенесён к ближайшему подходящему месту в зоне нагрева." });

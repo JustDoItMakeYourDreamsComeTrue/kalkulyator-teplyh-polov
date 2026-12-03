@@ -64,6 +64,7 @@
       shape: currentShape(),
       covering: radio("covering"),
       system: radio("system"),
+      allowMultipleCable: el("allowMultipleCable").checked,
       brand: radio("brand"),
       above: document.getElementById("above").value,
       below: document.getElementById("below").value,
@@ -170,6 +171,7 @@
     document.getElementById("percentRange").value = data.percent || 80;
     setRadio("covering", data.covering || "tile");
     setRadio("system", data.system || "auto");
+    el("allowMultipleCable").checked = data.allowMultipleCable === true;
     setRadio("brand", data.brand || "warmehaus");
     document.getElementById("above").value = data.above || "heated";
     document.getElementById("below").value = data.below || "heated";
@@ -260,7 +262,8 @@
       metric("Паспорт", ru(b.power, 0) + " Вт", ru(b.specific, 0) + " Вт/м² на нагревателе") +
       metric("Придёт в комнату", ru(b.usefulW, 0) + " Вт", "после предела покрытия и потерь вниз") +
       metric("Теплопотери", ru(result.loss.watts, 0) + " Вт", "при " + ru(result.loss.outdoor, 0) + " °C на улице") +
-      metric(stepLabel, stepMetric, b.pieceCount > 1 ? ru(b.pieceCount, 0) + " контура" : "один контур") +
+      metric(stepLabel, stepMetric, b.type === "cable" ? "Кабельных секций: " + b.pieceCount :
+        (b.pieceCount > 1 ? "Секций: " + b.pieceCount : "Одна секция")) +
       metric("Суммарный ток при 230 В", ru(b.power / 230, 1) + " А", b.circuits.length === 1 ?
         "автомат C" + b.feeder.breaker + ", медь " + ru(b.feeder.mm2, 1) + " мм²" :
         "линий питания: " + b.circuits.length) +
