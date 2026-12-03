@@ -69,7 +69,7 @@
       const stroke = Math.min(5, stepM * s * 0.3);
       (g.bands || []).forEach(function (b) {
         const color = COLORS[((b.circuit || 1) - 1) % COLORS.length];
-        parts.push('<rect class="heat" clip-path="url(#room-' + uid + ')" x="' + X(b.x) + '" y="' + Y(b.y + b.h) + '" width="' + Math.max(0, b.w * s) + '" height="' + Math.max(0, b.h * s) + '" fill="' + color + '" fill-opacity="0.22" stroke="' + color + '" stroke-width="1.4" rx="2"/>');
+        parts.push('<rect class="heat" data-mat-roll="' + b.circuit + '" clip-path="url(#room-' + uid + ')" x="' + X(b.x) + '" y="' + Y(b.y + b.h) + '" width="' + Math.max(0, b.w * s) + '" height="' + Math.max(0, b.h * s) + '" fill="' + color + '" fill-opacity="0.22" stroke="' + color + '" stroke-width="1.4" rx="2"/>');
       });
       (g.paths || []).forEach(function (path, index) {
         const color = COLORS[index % COLORS.length];
@@ -81,7 +81,6 @@
         const end = path[path.length - 1];
         parts.push('<circle class="heat" cx="' + X(end.x) + '" cy="' + Y(end.y) + '" r="' + (stroke * 0.62) +
           '" fill="#fffaf3" stroke="' + color + '" stroke-width="' + (stroke * 0.45) + '"/>');
-        if (index) parts.push('<circle class="heat" cx="' + X(path[0].x) + '" cy="' + Y(path[0].y) + '" r="4" fill="' + color + '"/>');
       });
     }
 
@@ -145,7 +144,14 @@
       parts.push('<text class="heat" x="' + (x + 11) + '" y="' + (y - 7) +
         '" font-size="13" font-weight="700" fill="' + color + '">' + label + '</text>');
     }
-    marker("start", "старт", "#8c3416");
+    if (g) g.starts.slice(1).forEach(function (point, i) {
+      const color = COLORS[(i + 1) % COLORS.length];
+      parts.push('<circle class="heat" cx="' + X(point.x) + '" cy="' + Y(point.y) + '" r="5" fill="' + color +
+        '" stroke="#fffaf3" stroke-width="1.5"/>');
+      parts.push('<text class="heat" x="' + (X(point.x) + 8) + '" y="' + (Y(point.y) - 7) +
+        '" font-size="13" fill="' + color + '">старт ' + (i + 2) + "</text>");
+    });
+    marker("start", g && g.starts.length > 1 ? "старт 1" : "старт", "#8c3416");
     marker("sensor", "датчик", "#1f6a8a");
     marker("thermostat", "t°", "#241c14");
 

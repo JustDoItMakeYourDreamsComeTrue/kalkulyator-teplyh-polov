@@ -69,6 +69,7 @@
       includeInstall: el("includeInstall").checked,
       system: radio("system"),
       allowMultipleCable: el("allowMultipleCable").checked,
+      allowMultipleMat: el("allowMultipleMat").checked,
       brand: el("brand").value,
       above: document.getElementById("above").value,
       below: document.getElementById("below").value,
@@ -177,6 +178,7 @@
     el("tileMm").value = data.tileMm ?? 8;
     el("includeInstall").checked = data.includeInstall !== false;
     el("allowMultipleCable").checked = data.allowMultipleCable === true;
+    el("allowMultipleMat").checked = data.allowMultipleMat === true;
     el("brand").value = WF.BRANDS.some(function (brand) { return brand.id === data.brand; }) ? data.brand : "either";
     document.getElementById("above").value = data.above || "heated";
     document.getElementById("below").value = data.below || "heated";
@@ -303,7 +305,7 @@
       '<div class="estimate-grid"><div><div class="metrics">' +
       metric("Под нагревателем", ru(b.covered, 2) + " м²", ru(b.roomShare * 100) + "% площади комнаты") +
       metric("Свободная зона", ru(result.area, 2) + " м²", "из " + ru(result.roomArea, 2) + " м²") +
-      metric("Шаг укладки", stepText, "Секций: " + b.pieceCount) + '</div>' +
+      metric("Шаг укладки", stepText, (b.type === "mat" ? "Рулонов: " : "Секций: ") + b.pieceCount) + '</div>' +
       '<article class="verdict ' + esc(v.level) + '"><h3>' + esc(v.title) + '</h3><p>' + esc(v.lead) + '</p></article></div>' +
       cost + '</div>' + warningsHtml(result.warnings) + piecesTable(b) +
       (options ? '<h3 class="alternatives-title">Другие варианты</h3><div class="alts">' + options + '</div>' : "") +
@@ -361,6 +363,7 @@
     mat.disabled = main;
     el("systemHint").hidden = !main;
     el("multipleField").hidden = radio("system") === "mat";
+    el("multipleMatField").hidden = main || radio("system") === "cable";
     el("tileField").hidden = covering !== "tile";
     const thick = covering === "porcelain" || Number(el("tileMm").value || 8) > 9;
     el("coverHint").textContent = covering === "other" ? "В прайсе есть нагреватели для плитки и керамогранита." :

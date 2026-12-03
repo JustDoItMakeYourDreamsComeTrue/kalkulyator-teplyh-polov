@@ -64,6 +64,28 @@ const overlap = (bath.best.geometry.bands || []).some(function (b) { return hits
 assert(!overlap, "полосы мата не заходят на ванну");
 assert(bath.best.geometry.bands.length > 0, "план мата не пустой");
 
+const narrowBath = Object.assign({}, WF.EXAMPLES.bath, {
+  length: 2.7, width: 2.2, system: "mat", brand: "warmehaus",
+  obstacles: [
+    { name: "Ванна", x: 0.25, y: 0.25, w: 1.7, h: 0.7 },
+    { name: "Тумба", x: 1.3, y: 1.45, w: 0.92, h: 0.45 }
+  ]
+});
+const oneMat = WF.calculate(Object.assign({}, narrowBath, { allowMultipleCable: true }));
+assert(oneMat.best?.pieceCount === 1 && oneMat.best.geometry.starts.length === 1
+  && oneMat.best.geometry.bands.every(function (b) { return b.circuit === 1; }),
+  "ванная с тумбой: один рулон, один старт и один цвет по умолчанию");
+assert(oneMat.options.every(function (opt) { return opt.pieceCount === 1; }),
+  "альтернативные маты тоже ограничены одним рулоном");
+assert(oneMat.best?.pieces.reduce(function (sum, piece) { return sum + piece.qty; }, 0) === 1,
+  "в смете учтён один рулон");
+const twoMats = WF.calculate(Object.assign({}, narrowBath, { allowMultipleMat: true }));
+assert(twoMats.best?.pieceCount === 2 && twoMats.best.geometry.starts.length === 2
+  && new Set(twoMats.best.geometry.bands.map(function (b) { return b.circuit; })).size === 2,
+  "явное разрешение даёт два отдельных рулона и две стартовые точки");
+assert(twoMats.best?.covered > oneMat.best?.covered && twoMats.best?.quote.total > oneMat.best?.quote.total,
+  "площадь и смета учитывают дополнительный рулон");
+
 const living = WF.calculate(WF.EXAMPLES.living);
 assert(living.best && living.best.type === "mat", "в гостиной под плитку ставится мат");
 const oldPlan = WF.calculate(Object.assign({}, WF.EXAMPLES.living, { covering: "laminate", system: "film" }));

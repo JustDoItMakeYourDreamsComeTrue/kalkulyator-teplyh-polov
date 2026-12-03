@@ -189,6 +189,7 @@
       includeInstall: src.includeInstall !== false,
       system: src.goal === "main" && src.system === "mat" ? "cable" : (["mat", "cable"].includes(src.system) ? src.system : "auto"),
       allowMultipleCable: src.allowMultipleCable === true,
+      allowMultipleMat: src.allowMultipleMat === true,
       brand: D.BRANDS.some(function (brand) { return brand.id === src.brand; }) ? src.brand : "either",
       screed: src.screed === "yes" || src.screed === "no" ? src.screed : "unknown",
       exposure: ["two", "all", "none"].indexOf(src.exposure) >= 0 ? src.exposure : (room === "balcony" ? "all" : "one"),
@@ -411,7 +412,7 @@
     const factor = voltageFactor(ctx.input.voltage, line.ratedVoltage);
     const products = line.products.filter(function (item) { return item.power / item.area * factor <= ctx.covering.hardMaxQ; });
     const candidates = ctx.matLayouts || (ctx.matLayouts = WF.matLayouts(ctx.zone, line.width));
-    const layout = WF.fitMat(candidates, products, line.width, ctx.start);
+    const layout = WF.fitMat(candidates, products, line.width, ctx.start, ctx.input.allowMultipleMat ? 3 : 1);
     if (!layout) return null;
     const opt = baseOption(line);
     opt.products = layout.products;
@@ -571,11 +572,11 @@
         if (!sensor || distance(pos, target) < distance(sensor, target)) sensor = pos;
       }
     }
-    const start = paths.length ? paths[0][0] : (opt.layout.start || null);
-    const leadDistance = paths.length ? Math.max(...paths.map(function (path) { return distance(stat, path[0]); }))
-      : (start ? distance(stat, start) : 0);
+    const starts = paths.length ? paths.map(function (path) { return path[0]; }) : opt.layout.starts;
+    const start = starts[0] || null;
+    const leadDistance = starts.reduce(function (max, p) { return Math.max(max, distance(stat, p)); }, 0);
     return { zone: zone.rect, gap: input.wallGap, obstacles: input.obstacles, paths: paths, bands: bands, along: along,
-      stepM: stepM, sensor: sensor, thermostat: stat, start: start, leadDistance: leadDistance,
+      stepM: stepM, sensor: sensor, thermostat: stat, start: start, starts: starts, leadDistance: leadDistance,
       sensorDistance: sensor ? distance(stat, sensor) : null, kind: opt.type };
   }
 
@@ -844,7 +845,7 @@
 
     const warnings = extraWarnings(input, covering, loss, area);
     if (input.system === "cable" && !input.allowMultipleCable && !options.some(function (opt) { return opt.type === "cable"; })) {
-      warnings.unshift({ level: "warn", text: "Под эти условия не удалось подобрать одну кабельную секцию. Чтобы рассчитать несколько секций, включите их в разделе «Чем греть»." });
+      warnings.unshift({ level: "warn", text: "Под эти условия не удалось подобрать одну кабельную секцию. Чтобы рассчитать несколько секций, включите их в разделе «Нагреватель и смета»." });
     }
 
     if (!options.length) {
@@ -871,6 +872,9 @@
     }
 
     const best = present(options[0], ctx);
+    if (best.type === "mat" && !input.allowMultipleMat && best.covered < area * 0.6) {
+      warnings.push({ level: "warn", text: "Один рулон обогревает только часть свободной зоны. Чтобы разрешить отдельные маты для других участков, включите «Разрешить несколько рулонов мата»." });
+    }
     if (best.type === "cable" && best.pieceCount === 1 && best.covered < area * 0.45) {
       warnings.push({ level: "warn", text: "Одна секция покрывает около " + ru(best.covered / area * 100, 0) + "% доступной площади. Остальная зона останется без кабеля." });
     }

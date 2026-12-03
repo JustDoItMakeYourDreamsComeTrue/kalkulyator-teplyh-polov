@@ -70,11 +70,11 @@
     return result;
   }
 
-  function choose(layout, products, width, target) {
+  function choose(layout, products, width, target, maxRolls) {
     const used = new Set();
     const packs = [];
     let covered = 0;
-    for (let count = 0; count < 3; count++) {
+    for (let count = 0; count < maxRolls; count++) {
       let best = null;
       for (const row of layout.rows) for (const lane of row) {
         if (used.has(lane)) continue;
@@ -108,16 +108,16 @@
       });
     });
     return { bands: bands, products: packs.map(function (p) { return p.product; }), area: covered,
-      along: layout.along, start: packs[0].start, distance: packs[0].distance };
+      along: layout.along, starts: packs.map(function (pack) { return pack.start; }), distance: packs[0].distance };
   }
 
-  function fitMat(candidates, inventory, width, target) {
+  function fitMat(candidates, inventory, width, target, maxRolls = 1) {
     const products = inventory.slice().sort(function (a, b) { return b.area - a.area || a.price - b.price; });
     let best = null;
     let bestScore = -Infinity;
     for (const layout of candidates) {
       if (layout.capacity * width < bestScore - EPS) break;
-      const fit = choose(layout, products, width, target);
+      const fit = choose(layout, products, width, target, maxRolls);
       if (!fit) continue;
       const score = fit.area - (fit.products.length - 1) * 0.35;
       if (score > bestScore + EPS || (Math.abs(score - bestScore) < EPS && fit.distance < best.distance)) {
