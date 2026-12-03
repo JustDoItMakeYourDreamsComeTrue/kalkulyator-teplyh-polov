@@ -108,7 +108,7 @@
     const scale = input.areaMode === "percent" ? Math.sqrt(input.percent / 100) : 1;
     const room = input.shape;
     const rect = { x: input.length * (1 - scale) / 2, y: input.width * (1 - scale) / 2, w: input.length * scale, h: input.width * scale };
-    const items = input.obstacles.filter(function (o) { return input.areaMode !== "percent" || o.kind !== "furniture"; });
+    const items = input.obstacles;
     const outlines = items.map(itemOutline);
 
     function section(transposed) {

@@ -6,11 +6,9 @@ const root = path.join(__dirname, "..");
 const sandbox = { console: console };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(root, "js/data.js"), "utf8"), sandbox, { filename: "data.js" });
-vm.runInContext(fs.readFileSync(path.join(root, "js/geometry.js"), "utf8"), sandbox, { filename: "geometry.js" });
-vm.runInContext(fs.readFileSync(path.join(root, "js/route.js"), "utf8"), sandbox, { filename: "route.js" });
-vm.runInContext(fs.readFileSync(path.join(root, "js/calc.js"), "utf8"), sandbox, { filename: "calc.js" });
-vm.runInContext(fs.readFileSync(path.join(root, "js/layout.js"), "utf8"), sandbox, { filename: "layout.js" });
+for (const file of ["price-list", "data", "geometry", "route", "mat-layout", "calc", "layout"]) {
+  vm.runInContext(fs.readFileSync(path.join(root, "js", file + ".js"), "utf8"), sandbox, { filename: file + ".js" });
+}
 const WF = sandbox.WF;
 
 let failed = 0;
@@ -47,7 +45,7 @@ assert(poor.loss.watts > good.loss.watts * 1.3, "слабое утепление
 const bath = WF.calculate(WF.EXAMPLES.bath);
 assert(bath.ok, "пример ванной считается: " + (bath.errors || []).join("; "));
 assert(bath.best && bath.best.type === "mat", "в ванной под плитку выбирается мат, а не " + (bath.best && bath.best.type));
-assert(bath.best.brand === "warmehaus", "по умолчанию приоритет WÄRMEHAUS");
+assert(bath.best.brand === "warmehaus", "мат WÄRMEHAUS подходит для примера ванной");
 assert(approx(bath.best.power, bath.best.covered * 160, 1), "мощность мата соответствует площади уложенных полос");
 assert(bath.best.covered < 4, "мат прежней площади не помещается с новыми отступами");
 assert(approx(bath.best.specific, 160, 1), "удельная 160");
@@ -67,29 +65,72 @@ assert(!overlap, "полосы мата не заходят на ванну");
 assert(bath.best.geometry.bands.length > 0, "план мата не пустой");
 
 const living = WF.calculate(WF.EXAMPLES.living);
-assert(living.ok && living.best && living.best.type === "film", "под ламинат выбирается плёнка, а не " + (living.best && living.best.title));
-assert(living.best.specific <= 160, "под ламинат не предлагается жёсткая мощность выше 160");
-assert(living.best.power > 500, "плёнка на гостиную не символическая");
+assert(living.best && living.best.type === "mat", "в гостиной под плитку ставится мат");
+const oldPlan = WF.calculate(Object.assign({}, WF.EXAMPLES.living, { covering: "laminate", system: "film" }));
+assert(oldPlan.ok && !oldPlan.best && oldPlan.input.covering === "other", "сохранённый ламинат не получает неподходящий комплект");
+const sizeCase = { length: 3.5, width: 2.5, system: "mat", covering: "tile", tileMm: 9 };
+const thin = WF.calculate(sizeCase);
+const thick = WF.calculate(Object.assign({}, sizeCase, { tileMm: 9.1 }));
+const porcelain = WF.calculate(Object.assign({}, sizeCase, { covering: "porcelain" }));
+const inventory = new Map(WF.LINES.map(function (line) { return [line.id, line]; }));
+assert(thin.best && thin.options.every(function (o) { return inventory.get(o.lineId).matGroup === "thin"; }), "9 мм относится к тонкой плитке");
+assert(thick.best && thick.options.every(function (o) { return inventory.get(o.lineId).matGroup === "thick"; }), "свыше 9 мм только маты для толстого покрытия");
+assert(porcelain.best && porcelain.options.every(function (o) { return inventory.get(o.lineId).matGroup === "thick"; }), "керамогранит только с матами 200 Вт");
+assert(!WF.calculate(Object.assign({}, sizeCase, { tileMm: -1 })).ok, "ввод отрицательной толщины блокирует смету");
 
-const cableCase = WF.calculate({
-  roomType: "bath", length: 3.5, width: 2.5, cityId: "moscow", goal: "comfort",
-  covering: "tile", system: "auto", brand: "either", screed: "yes",
-  areaMode: "obstacles", obstacles: [], insulation: "unknown", below: "heated", above: "heated"
-});
-const thc = cableCase.options.filter(function (o) { return o.lineId === "gm-thc20"; })[0];
-assert(thc, "для 8,75 м² есть секция THC20");
-assert(thc.stepCm >= 7.5 && thc.stepCm <= 17.5, "шаг THC20 попадает в допуск");
-assert(thc.covered < cableCase.roomArea && approx(thc.covered * thc.specific, thc.power, 1), "THC20 рассчитан по площади маршрута с отступами");
-
-const forced = WF.calculate({
-  roomType: "bath", length: 2.5, width: 2.2, covering: "tile", system: "film",
-  goal: "comfort", areaMode: "percent", percent: 80, cityId: "moscow"
-});
-assert(forced.ok && forced.best && forced.best.type === "film", "принудительная плёнка считается");
-assert(forced.warnings.some(function (w) { return w.text.indexOf("плитк") >= 0; }), "под плитку плёнка помечена как плохой выбор");
-
+assert(WF.PRICE_LIST.lines.filter(function (line) { return !line.rows.some(function (row) { return row[2] > 0; }); })
+  .every(function (line) { return !inventory.has(line.id); }), "модели без подтверждённой цены не подбираются");
+const skuSet = new Set();
+for (const line of WF.LINES) for (const product of line.products) {
+  assert(product.price > 0 && !skuSet.has(product.sku), "активные позиции имеют цену и уникальный SKU");
+  skuSet.add(product.sku);
+}
+const whCable = { price: 580, install: 100, tape: 30 };
+const quote = WF.quoteFor([Object.assign({}, whCable, { qty: 2 })], true);
+assert(quote.product === 1160 && quote.install === 200 && quote.tape === 60 && quote.total === 1420 && quote.complete, "WH: товар, лента и монтаж умножаются на количество");
+assert(WF.quoteFor([Object.assign({}, whCable, { qty: 1 })], false).total === 610, "выключение монтажа сохраняет стоимость ленты");
+const grand = inventory.get("gm-thm200").products[0];
+const grandQuote = WF.quoteFor([Object.assign({}, grand, { qty: 1 })], true);
+assert(grand.area === 0.75 && grandQuote.total === grand.price + (grand.install || 0) && grandQuote.installMissing === (grand.install === null),
+  "Grand Meyer: физическая площадь и известная цена, отсутствующий монтаж не выдается за бесплатный");
+const ecoCable = inventory.get("tt-ecocab").products[3];
+assert(ecoCable.tape === 0 && WF.quoteFor([Object.assign({}, ecoCable, { qty: 1 })], true).total === ecoCable.price + (ecoCable.install || 0),
+  "ECOCAB: лента уже в комплекте");
+assert(bath.best.pieces.every(function (p) { return skuSet.has(p.sku); }) && bath.best.quote.total ===
+  bath.best.quote.product + bath.best.quote.tape + bath.best.quote.install, "смета ванной из строк прайса");
+const energyZero = WF.calculate(Object.assign({}, WF.EXAMPLES.bath, { tariff: 0 }));
+assert(energyZero.best.energy.costComfort === 0, "нулевой тариф не теряется");
+const noFurniture = WF.calculate(Object.assign({}, sizeCase, { areaMode: "percent", percent: 100 }));
+const withFurniture = WF.calculate(Object.assign({}, sizeCase, { areaMode: "percent", percent: 100,
+  obstacles: [{ x: 0.5, y: 0.5, w: 1, h: 1, name: "Шкаф" }] }));
+assert(noFurniture.area > withFurniture.area + 1, "режим процента тоже исключает мебель");
+const matBandArea = bath.best.geometry.bands.reduce(function (sum, b) { return sum + b.w * b.h; }, 0);
+assert(approx(matBandArea, bath.best.covered, 1e-7), "площадь полос на схеме равна комплекту мата");
+for (let i = 1; i < bath.best.geometry.bands.length; i++) {
+  const a = bath.best.geometry.bands[i - 1];
+  const b = bath.best.geometry.bands[i];
+  if (a.circuit !== b.circuit) continue;
+  const alongX = bath.best.geometry.along === "x";
+  const yA = alongX ? a.y : a.x;
+  const yB = alongX ? b.y : b.x;
+  const starts = alongX ? [a.x, b.x] : [a.y, b.y];
+  const ends = alongX ? [a.x + a.w, b.x + b.w] : [a.y + a.h, b.y + b.h];
+  assert(approx(Math.abs(yA - yB), 0.5, 1e-7) && (approx(starts[0], starts[1], 1e-7) ||
+    approx(ends[0], ends[1], 1e-7) || (i === bath.best.geometry.bands.length - 1)),
+    "соседние полосы одного рулона соединяются поворотом сетки");
+}
+const lowCoverage = WF.calculate(Object.assign({}, WF.EXAMPLES.kitchen, {
+  system: "mat", areaMode: "percent", percent: 55, insulation: "excellent",
+  above: "heated", below: "heated", exposure: "none", outdoor: 19, windows: 0
+}));
+assert(lowCoverage.best && lowCoverage.best.type === "cable", "для основного отопления мат исключен");
+assert(lowCoverage.best.roomShare < 0.75 && lowCoverage.verdict.level === "bad" && lowCoverage.verdict.title.includes("площадь"),
+  "даже при малых потерях нельзя обещать основное отопление при покрытии меньше 75%");
+const warmLarge = WF.calculate({ length: 5, width: 4, system: "cable", goal: "main", allowMultipleCable: true,
+  exposure: "none", outdoor: 15, insulation: "excellent" });
+assert(warmLarge.best && warmLarge.best.roomShare >= 0.75 && warmLarge.verdict.level === "ok", "при покрытии 75% и достаточном тепле основной обогрев проходит");
 const big = WF.calculate({
-  roomType: "living", length: 6, width: 5, covering: "tile", goal: "main", screed: "yes",
+  roomType: "living", length: 6, width: 5, covering: "tile", goal: "main", screed: "yes", allowMultipleCable: true,
   insulation: "poor", below: "ground", above: "cold", areaMode: "percent", percent: 100,
   cityId: "moscow", brand: "either", windows: 4
 });
@@ -200,8 +241,7 @@ checkRoute(singleBath, "ванная с тумбой, один кабель");
 assert(singleBath.best && singleBath.best.pieceCount === 1 && !singleBath.best.needsScreed, "одна секция с одним стартом без стяжки");
 assert(singleBath.options.filter(function (opt) { return opt.type === "cable"; }).every(function (opt) { return opt.pieceCount === 1; }),
   "выбор альтернативы не добавляет вторую секцию");
-assert(singleBath.warnings.some(function (warning) { return warning.text.includes("% доступной площади"); }),
-  "видно, какую часть зоны рассчитано греть короткой секцией");
+assert(singleBath.best.roomShare < 0.75, "смета ванной сохраняет фактическую долю укладки");
 
 const editing = {
   length: 4.5, width: 3.5, covering: "tile", system: "cable", screed: "yes",

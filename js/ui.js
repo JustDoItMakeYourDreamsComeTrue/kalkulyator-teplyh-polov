@@ -1,6 +1,8 @@
 (function () {
   const KEY = "wf-calc-v2";
-  const TYPE = { mat: "Мат", cable: "Кабель", film: "Плёнка" };
+  const TYPE = { mat: "Мат", cable: "Кабель" };
+  const currency = new Intl.NumberFormat("ru-BY", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  let toastTimer = 0;
   let forceLine = null;
   let timer = 0;
   let shape = null;
@@ -34,8 +36,8 @@
   }
 
   function setRadio(name, value) {
-    const el = document.querySelector('input[name="' + name + '"][value="' + value + '"]');
-    if (el) el.checked = true;
+    const input = Array.from(document.getElementsByName(name)).find(function (node) { return node.value === value; });
+    if (input) input.checked = true;
   }
 
   function currentShape() {
@@ -63,9 +65,11 @@
       start: points.start,
       shape: currentShape(),
       covering: radio("covering"),
+      tileMm: el("tileMm").value,
+      includeInstall: el("includeInstall").checked,
       system: radio("system"),
       allowMultipleCable: el("allowMultipleCable").checked,
-      brand: radio("brand"),
+      brand: el("brand").value,
       above: document.getElementById("above").value,
       below: document.getElementById("below").value,
       exposure: document.getElementById("exposure").value,
@@ -76,7 +80,6 @@
       voltage: document.getElementById("voltage").value,
       tariff: document.getElementById("tariff").value,
       statWall: document.getElementById("statWall").value,
-      filmWidth: document.getElementById("filmWidth").value,
       indoor: document.getElementById("indoor").value,
       forceLine: forceLine
     };
@@ -160,7 +163,7 @@
 
   function writeForm(data) {
     document.getElementById("roomType").value = data.roomType || "living";
-    document.getElementById("cityId").value = data.cityId || "moscow";
+    document.getElementById("cityId").value = data.cityId || "minsk";
     document.getElementById("outdoor").value = data.outdoor ?? "";
     document.getElementById("length").value = data.length;
     document.getElementById("width").value = data.width;
@@ -169,10 +172,12 @@
     setRadio("areaMode", data.areaMode || "obstacles");
     document.getElementById("percent").value = data.percent || 80;
     document.getElementById("percentRange").value = data.percent || 80;
-    setRadio("covering", data.covering || "tile");
-    setRadio("system", data.system || "auto");
+    setRadio("covering", data.covering ? (Object.hasOwn(WF.COVERINGS, data.covering) ? data.covering : "other") : "tile");
+    setRadio("system", ["mat", "cable"].includes(data.system) ? data.system : "auto");
+    el("tileMm").value = data.tileMm ?? 8;
+    el("includeInstall").checked = data.includeInstall !== false;
     el("allowMultipleCable").checked = data.allowMultipleCable === true;
-    setRadio("brand", data.brand || "warmehaus");
+    el("brand").value = WF.BRANDS.some(function (brand) { return brand.id === data.brand; }) ? data.brand : "either";
     document.getElementById("above").value = data.above || "heated";
     document.getElementById("below").value = data.below || "heated";
     document.getElementById("exposure").value = data.exposure || "one";
@@ -180,18 +185,17 @@
     document.getElementById("underlay").value = data.underlay || "unknown";
     document.getElementById("windows").value = data.windows ?? "";
     document.getElementById("screed").value = data.screed || "unknown";
-    document.getElementById("voltage").value = String(data.voltage || 230);
+    document.getElementById("voltage").value = String(data.voltage || 220);
     document.getElementById("tariff").value = data.tariff ?? "";
     document.getElementById("statWall").value = data.statWall || "bottom";
-    document.getElementById("filmWidth").value = String(data.filmWidth || 0.5);
     document.getElementById("indoor").value = data.indoor || "";
     el("wallGapCm").value = data.wallGapCm ?? 10;
     Object.keys(points).forEach(function (key) { points[key] = data[key] || null; });
-    items = (data.obstacles || []).map(function (o) {
+    items = (Array.isArray(data.obstacles) ? data.obstacles : []).filter(function (o) { return o && typeof o === "object"; }).map(function (o) {
       return Object.assign({}, o, { name: o.name || "Предмет", x: Number(o.x) || 0, y: Number(o.y) || 0,
         w: Number(o.w) || 0.6, h: Number(o.h) || 0.6, angle: Number(o.angle) || 0 });
     });
-    shape = data.shape && data.shape.length >= 3 ? data.shape.map(function (p) { return { x: Number(p.x), y: Number(p.y) }; }) : null;
+    shape = Array.isArray(data.shape) && data.shape.every(function (p) { return p && Number.isFinite(p.x) && Number.isFinite(p.y); }) ? data.shape : null;
     selection = null;
     document.getElementById("form").dataset.area = data.areaMode || "obstacles";
     syncCityPlaceholder();
@@ -203,133 +207,164 @@
     document.getElementById("outdoor").placeholder = city ? String(city.outdoor) : "из города";
   }
 
-  function money(kwh, tariff) {
-    if (!tariff || !kwh) return "";
-    return " · около " + ru(kwh * tariff, 0) + " ₽";
+  function money(value) {
+    return currency.format(value) + " BYN";
+  }
+
+  function notify(message) {
+    window.clearTimeout(toastTimer);
+    const toast = el("toast");
+    toast.textContent = message;
+    toast.hidden = false;
+    toastTimer = window.setTimeout(function () { toast.hidden = true; }, 3500);
   }
 
   function warningsHtml(list) {
     if (!list || !list.length) return "";
-    return '<div class="warn-list">' + list.map(function (w) {
-      return '<p class="' + esc(w.level) + '">' + esc(w.text) + "</p>";
+    return '<div class="warn-list">' + list.map(function (warning) {
+      return '<p class="' + esc(warning.level) + '">' + esc(warning.text) + "</p>";
     }).join("") + "</div>";
   }
 
+  function table(headings, rows, caption) {
+    return '<div class="table-scroll"><table><caption class="screen-reader">' + esc(caption) + "</caption><thead><tr>" +
+      headings.map(function (label) { return '<th scope="col">' + esc(label) + "</th>"; }).join("") +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>";
+  }
+
   function piecesTable(best) {
+    const q = best.quote;
+    const headings = ["Позиция", "Кол.", "Цена за шт.", "Лента"];
+    if (q.includeInstall) headings.push("Монтаж");
     const rows = best.pieces.map(function (p) {
-      const size = p.length ? ru(p.length, 1) + " м" : (p.area ? ru(p.area, 2) + " м²" : "—");
-      const ohm = p.resistance ? ru(p.resistance, 0) + " Ом" : "по паспорту";
-      return "<tr><td>" + esc(p.name) + "</td><td>" + ru(p.qty, 0) + "</td><td>" + ru(p.power, 0) + "</td><td>" + size + "</td><td>" + ru(p.amps, 1) + " А</td><td>" + ohm + "</td></tr>";
+      const name = '<strong>' + esc(p.name) + "</strong>";
+      const meta = [p.article, ru(p.power) + " Вт"].filter(Boolean).map(esc).join(" · ");
+      const tape = p.tape === null ? "Уточнить" : p.tape ? money(p.tape * p.qty) : (best.tapeIncluded ? "В комплекте" : "—");
+      return "<tr><td>" + name + '<small>' + meta + "</small></td><td>" + p.qty +
+        "</td><td>" + money(p.price) + "</td><td>" + tape + "</td>" +
+        (q.includeInstall ? "<td>" + (p.install === null ? "Уточнить" : money(p.install * p.qty)) + "</td>" : "") + "</tr>";
     }).join("");
-    return "<table><thead><tr><th>Секция</th><th>Шт</th><th>Вт</th><th>Размер</th><th>Ток</th><th>Ориентир R</th></tr></thead><tbody>" + rows + "</tbody></table>";
+    return table(headings, rows, "Позиции и цены в смете");
+  }
+
+  function quoteLines(q) {
+    const lines = [
+      ["Нагреватели", money(q.product)],
+      ["Монтажная лента", q.tapeMissing ? (q.tape ? money(q.tape) + " + уточнить" : "Уточнить") : (q.tape ? money(q.tape) : "Без доплаты")]
+    ];
+    if (q.includeInstall) lines.push(["Монтаж", q.installMissing ? (q.install ? money(q.install) + " + уточнить" : "Уточнить") : money(q.install)]);
+    return lines;
+  }
+
+  function details(title, html) {
+    return '<details class="report-details"><summary>' + title + '</summary><div>' + html + '</div></details>';
   }
 
   function reportHtml(result) {
-    if (!result.ok) {
-      return "<h2>Проверьте размеры</h2>" + (result.errors || []).map(function (e) {
-        return '<p class="bad">' + esc(e) + "</p>";
-      }).join("");
-    }
-    if (!result.best) {
-      return "<h2>Секцию подобрать не вышло</h2>" + warningsHtml(result.warnings);
+    if (!result.ok || !result.best) {
+      return '<div class="empty-report"><p class="eyebrow">Смета</p><h2>' +
+        (result.ok ? "Комплект не подобран" : "Проверьте параметры комнаты") + "</h2>" +
+        warningsHtml(result.ok ? result.warnings : result.errors.map(function (text) { return { level: "bad", text: text }; })) +
+        '<a class="ghost" href="#roomSettings">К настройкам</a></div>';
     }
     const b = result.best;
+    const q = b.quote;
     const v = result.verdict;
-    const stepMetric = b.stepCm
-      ? ru(b.stepCm, 1) + " см"
-      : (b.type === "mat" ? ru(b.fixedStep, 0) + " см" : ru(result.input.filmWidth * 100, 0) + " см");
-    const stepLabel = b.type === "cable" ? "Шаг кабеля" : (b.type === "mat" ? "Шаг на мате" : "Ширина полосы");
-    const force = result.input.forceLine
-      ? '<div class="force-note"><span>Сейчас на экране не автоматический совет, а вариант, который вы открыли ниже.</span><button class="text-btn" type="button" id="clearForce">Вернуть рекомендацию</button></div>'
-      : "";
-    const alts = (result.alternatives || []).map(function (a) {
-      return '<article class="alt"><p class="kicker">' + esc(a.brandName) + " · " + esc(TYPE[a.type] || "") + "</p><h3>" + esc(a.title) + "</h3><p>" + esc(a.whyNot) + "</p><p><b>" + ru(a.power, 0) + " Вт</b> · " + ru(a.specific, 0) + " Вт/м²" + (a.stepCm ? " · шаг " + ru(a.stepCm, 1) + " см" : "") + "</p><button type=\"button\" data-line=\"" + esc(a.lineId) + "\">Показать этот вариант</button></article>";
+    const step = b.stepCm || b.fixedStep;
+    const stepText = step ? ru(step, Number.isInteger(step) ? 0 : 1) + " см" : "На сетке";
+    const options = result.alternatives.map(function (alt) {
+      return '<article class="alt"><p class="kicker">' + TYPE[alt.type] + ' · ' + esc(alt.brandName) +
+        '</p><h3>' + esc(alt.title) + '</h3><strong class="alt-price">' + money(alt.quote.total) +
+        (alt.quote.complete ? "" : ' <small>известная сумма</small>') + '</strong><p class="hint">' +
+        ru(alt.covered, 2) + " м² · " + ru(alt.power) + ' Вт · ' + ru(alt.roomShare * 100) +
+        '% пола</p><button type="button" class="ghost" data-line="' + esc(alt.lineId) + '">Смотреть смету</button></article>';
     }).join("");
+    const cost = '<div class="quote-card"><dl>' + quoteLines(q).map(function ([label, value]) {
+      return "<div><dt>" + label + "</dt><dd>" + value + "</dd></div>";
+    }).join("") + '</dl><div class="quote-total"><span>' + (q.complete ? "Итого по прайсу" : "Известная сумма") + '</span><b>' +
+      money(q.total) + '</b></div><p class="hint">' +
+      (q.complete ? "" : "Цены с пометкой «Уточнить» не входят в сумму. ") +
+      "Регулятор, доставка и работы вне прайса оцениваются отдельно.</p></div>";
     const energy = b.energy;
-    const tariff = result.input.tariff;
-    const energyHtml = result.input.goal === "main"
-      ? "<p>За сезон комнате нужно около <b>" + ru(energy.heatKwh, 0) + " кВт·ч</b> тепла. Пол снимет с розетки примерно <b>" + ru(energy.electricKwh, 0) + " кВт·ч</b>" + money(energy.electricKwh, tariff) + ", если закрывает свою долю потерь. Это не счёт, а порядок цифр: градусо-сутки и доля тепла вверх взяты укрупнённо.</p>"
-      : "<p>В режиме «просто тёплый пол» секция не работает сутками. Грубая прикидка: 8 часов в день, 200 дней, термостат держит пол включённым около половины этого времени. Выходит около <b>" + ru(energy.comfortKwh, 0) + " кВт·ч</b> за сезон" + money(energy.comfortKwh, tariff) + ".</p><p>Если всё же оставить пол одним отоплением, ориентир другой: комнате нужно около " + ru(energy.heatKwh, 0) + " кВт·ч тепла за сезон, а пол электрически взял бы около " + ru(energy.electricKwh, 0) + " кВт·ч" + money(energy.electricKwh, tariff) + " — и только в ту часть морозов, которую он вообще тянет.</p>";
-
-    return force +
-      warningsHtml(result.warnings) +
-      '<p class="answer">' + esc(result.answer) + "</p>" +
-      '<div class="split"><article class="verdict ' + v.level + '"><div class="kicker">Главный вывод</div><h3>' + esc(v.title) + "</h3><p>" + esc(v.lead) + "</p></article>" +
-      '<article class="verdict ' + v.heatLevel + '"><div class="kicker">' + esc(v.heatTitle) + "</div><h3>" + (v.ratio >= 1 ? "Хватит" : (v.ratio >= 0.8 ? "На грани" : "Не хватит")) + "</h3><p>" + esc(v.heatLine) + "</p></article></div>" +
-      '<div class="toolbar"><button class="solid" type="button" id="printBtn">Печать</button><button class="ghost" type="button" id="downloadBtn">Скачать текст</button></div>' +
-      '<div class="metrics">' +
-      metric("Площадь укладки", ru(result.area, 2) + " м²", "из " + ru(result.roomArea, 2) + " м² комнаты") +
-      metric("Паспорт", ru(b.power, 0) + " Вт", ru(b.specific, 0) + " Вт/м² на нагревателе") +
-      metric("Придёт в комнату", ru(b.usefulW, 0) + " Вт", "после предела покрытия и потерь вниз") +
-      metric("Теплопотери", ru(result.loss.watts, 0) + " Вт", "при " + ru(result.loss.outdoor, 0) + " °C на улице") +
-      metric(stepLabel, stepMetric, b.type === "cable" ? "Кабельных секций: " + b.pieceCount :
-        (b.pieceCount > 1 ? "Секций: " + b.pieceCount : "Одна секция")) +
-      metric("Суммарный ток при 230 В", ru(b.power / 230, 1) + " А", b.circuits.length === 1 ?
-        "автомат C" + b.feeder.breaker + ", медь " + ru(b.feeder.mm2, 1) + " мм²" :
-        "линий питания: " + b.circuits.length) +
-      "</div>" +
-      '<div id="reportPlan">' + WF.draw(result) + "</div>" +
-      '<p class="note">' + esc(b.direction) + "</p>" +
-      (b.geometry.start ? '<p class="note">От регулятора до ' + (b.pieceCount > 1 && b.type === "cable" ? "самого удалённого старта" : "старта") +
-        " по прямой " + ru(b.geometry.leadDistance, 2) + " м" +
-        (b.geometry.sensorDistance === null ? "" : ", до датчика " + ru(b.geometry.sensorDistance, 2) + " м") + " по плану.</p>" : "") +
-      "<h2>Что купить</h2>" + piecesTable(b) +
-      (b.tapeM ? "<p>Монтажной ленты около " + ru(b.tapeM, 0) + " м: полосы через каждые 0,5 м поперёк витков.</p>" : "") +
-      "<p>" + esc(b.thermostat) + "</p>" +
-      "<p>" + esc(b.electric) + ".</p>" +
-      "<h2>Почему так</h2><p>" + esc(b.why) + "</p><p>" + esc(b.blurb) + "</p>" +
-      '<div class="cols"><div class="panel"><h3>Плюсы</h3><ul class="pro">' + b.pros.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + '</ul></div>' +
-      '<div class="panel"><h3>Минусы</h3><ul class="con">' + b.cons.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul></div></div>" +
-      "<h2>Как класть</h2><ol class=\"steps\">" + b.steps.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ol>" +
-      "<h2>Пирог пола снизу вверх</h2><ol class=\"layers\">" + b.layers.map(function (layer) {
-        return "<li><b>" + esc(layer.t) + ".</b> " + esc(layer.d) + "</li>";
-      }).join("") + "</ol>" +
-      "<h2>Другие рабочие варианты</h2><div class=\"alts\">" + alts + "</div>" +
-      "<h2>Электричество за сезон</h2>" + energyHtml +
-      "<details class=\"method\"><summary>Откуда цифры</summary>" +
-      result.method.map(function (line) { return "<p><b>" + esc(line.name) + ".</b> " + esc(line.text) + "</p>"; }).join("") +
-      "<p><b>Что принято в расчёте.</b></p><ul>" + result.assumptions.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") + "</ul>" +
-      "<p>Это предварительный выбор секции, не проект отопления и не замена паспорта изделия. Перед укладкой сопротивление сверяют с биркой на бухте.</p></details>";
+    const energyKwh = result.input.goal === "main" ? energy.electricKwh : energy.comfortKwh;
+    const energyCost = result.input.goal === "main" ? energy.costMain : energy.costComfort;
+    const note = '<p class="hint">' + esc(b.direction) + '</p>';
+    const tech = '<p>' + esc(b.electric) + '. ' + esc(b.thermostat) + '</p><p>' + esc(b.why) + '</p>' +
+      '<p>' + esc(v.heatLine) + '</p>' +
+      (b.geometry.start ? '<p>От регулятора до самого удалённого старта ' + ru(b.geometry.leadDistance, 2) + ' м по прямой на плане.</p>' : '') +
+      '<p>Оценка за сезон: ' + ru(energyKwh) + ' кВт·ч' + (energyCost === null ? "" : ' · ' + money(energyCost)) + '.</p>' +
+      result.method.map(function (m) { return '<p><strong>' + esc(m.name) + '.</strong> ' + esc(m.text) + '</p>'; }).join("");
+    return '<div class="report-head"><div><p class="eyebrow">Смета и подбор</p><h2 tabindex="-1" id="quoteTitle">' +
+      esc(b.title) + '</h2><p class="hint">' + TYPE[b.type] + ' · ' + esc(result.covering.name) + ' · ' +
+      (b.ratedVoltage ? ru(b.powerAtVoltage) + ' Вт при ' + result.input.voltage + ' В' : ru(b.power) + ' Вт по прайсу') + '</p></div>' +
+      '<div class="toolbar"><button type="button" id="copyBtn" class="solid">Скопировать</button>' +
+      '<button type="button" id="downloadBtn" class="ghost">Скачать</button><button type="button" id="printBtn" class="ghost">Печать</button></div></div>' +
+      (result.input.forceLine ? '<button class="text-btn" type="button" id="clearForce">← Вернуть рекомендацию</button>' : "") +
+      '<div class="estimate-grid"><div><div class="metrics">' +
+      metric("Под нагревателем", ru(b.covered, 2) + " м²", ru(b.roomShare * 100) + "% площади комнаты") +
+      metric("Свободная зона", ru(result.area, 2) + " м²", "из " + ru(result.roomArea, 2) + " м²") +
+      metric("Шаг укладки", stepText, "Секций: " + b.pieceCount) + '</div>' +
+      '<article class="verdict ' + esc(v.level) + '"><h3>' + esc(v.title) + '</h3><p>' + esc(v.lead) + '</p></article></div>' +
+      cost + '</div>' + warningsHtml(result.warnings) + piecesTable(b) +
+      (options ? '<h3 class="alternatives-title">Другие варианты</h3><div class="alts">' + options + '</div>' : "") +
+      '<details class="report-details" id="printPlan"><summary>Схема укладки</summary><div id="reportPlan">' + WF.draw(result) + note + '</div></details>' +
+      details("Монтаж и слои пола", '<ol class="steps">' + b.steps.map(function (value) { return "<li>" + esc(value) + "</li>"; }).join("") +
+        '</ol><h3>Слои снизу вверх</h3><ol class="layers">' + b.layers.map(function (layer) {
+          return "<li><strong>" + esc(layer.t) + ".</strong> " + esc(layer.d) + "</li>";
+        }).join("") + "</ol>") +
+      details("Теплопотери и допущения", tech);
   }
 
   function metric(label, value, note) {
-    return '<div class="metric"><span>' + esc(label) + "</span><b>" + esc(value) + "</b><span>" + esc(note) + "</span></div>";
+    return '<div class="metric"><span>' + label + '</span><b>' + value + '</b><small>' + note + '</small></div>';
   }
 
   function plainText(result) {
-    if (!result || !result.best) return "Нет расчёта";
     const b = result.best;
-    const lines = [];
-    lines.push("Калькулятор тёплого пола WÄRMEHAUS / Grand Meyer");
-    lines.push("");
-    lines.push(result.answer);
-    lines.push("");
-    lines.push("Комната: " + result.room.name + ", " + ru(result.input.length, 2) + " × " + ru(result.input.width, 2) + " м");
-    lines.push("Укладка: " + ru(result.area, 2) + " м²");
-    lines.push("Система: " + b.title);
-    lines.push("Паспорт: " + ru(b.power, 0) + " Вт, в комнату около " + ru(b.usefulW, 0) + " Вт, потери " + ru(result.loss.watts, 0) + " Вт");
-    if (b.stepCm) lines.push("Шаг: " + ru(b.stepCm, 1) + " см");
-    lines.push("");
-    lines.push(b.direction);
-    lines.push("");
-    lines.push("Покупка:");
-    b.pieces.forEach(function (p) {
-      lines.push("- " + p.qty + " × " + p.name + ", " + ru(p.power, 0) + " Вт" + (p.resistance ? ", ориентир " + ru(p.resistance, 0) + " Ом" : ""));
+    const q = b.quote;
+    return [
+      "Смета тёплого пола · " + b.title,
+      "Зона: " + ru(b.covered, 2) + " м² из " + ru(result.roomArea, 2) + " м² пола.",
+      "", ...b.pieces.map(function (p) { return p.name + (p.article ? " (" + p.article + ")" : "") + " · " + p.qty + " × " + money(p.price); }),
+      "", ...quoteLines(q).map(function ([label, value]) { return label + ": " + value; }),
+      (q.complete ? "Итого по прайсу: " : "Известная сумма: ") + money(q.total),
+      "Регулятор, доставка и работы вне прайса оцениваются отдельно.",
+      "", result.verdict.title + ". " + result.verdict.lead, b.direction, b.electric + ".",
+      ...result.warnings.map(function (warning) { return warning.text; })
+    ].join("\n");
+  }
+
+  function renderCatalog() {
+    const query = el("catalogSearch").value.trim().toLocaleLowerCase("ru-RU").replaceAll(",", ".");
+    const brand = el("catalogBrand").value;
+    const products = WF.LINES.filter(function (line) { return brand === "either" || brand === line.brand; }).flatMap(function (line) {
+      return line.products.filter(function (product) {
+        return [product.name, product.article, product.power].join(" ").toLocaleLowerCase("ru-RU").replaceAll(",", ".").includes(query);
+      }).map(function (product) { return { product: product, tapeIncluded: line.tapeIncluded }; });
     });
-    lines.push(b.thermostat);
-    lines.push(b.electric);
-    lines.push("");
-    lines.push("Укладка:");
-    b.steps.forEach(function (s, i) { lines.push((i + 1) + ". " + s); });
-    lines.push("");
-    lines.push("Пирог:");
-    b.layers.forEach(function (layer, i) { lines.push((i + 1) + ". " + layer.t + " — " + layer.d); });
-    lines.push("");
-    lines.push("Плюсы:");
-    b.pros.forEach(function (s) { lines.push("- " + s); });
-    lines.push("Минусы:");
-    b.cons.forEach(function (s) { lines.push("- " + s); });
-    return lines.join("\n");
+    const rows = products.map(function ({ product: p, tapeIncluded }) {
+      return "<tr><td><strong>" + esc(p.name) + "</strong>" + (p.article ? "<small>" + esc(p.article) + "</small>" : "") +
+        "</td><td>" + ru(p.power) + " Вт</td><td>" + money(p.price) + "</td><td>" +
+        (p.install === null ? "Уточнить" : money(p.install)) + "</td><td>" +
+        (p.tape === null ? "Уточнить" : p.tape ? money(p.tape) : tapeIncluded ? "В комплекте" : "—") + "</td></tr>";
+    }).join("");
+    el("catalogCount").textContent = "Найдено позиций: " + products.length;
+    el("catalogRows").innerHTML = products.length ? table(["Нагреватель", "Мощность", "Цена", "Монтаж", "Лента"], rows, "Доступные нагреватели") :
+      '<p class="hint empty-list">Попробуйте другой запрос или выберите все марки.</p>';
+  }
+
+  function syncChoices() {
+    const main = radio("goal") === "main";
+    const covering = radio("covering");
+    const mat = document.querySelector('input[name="system"][value="mat"]');
+    if (main && mat.checked) setRadio("system", "cable");
+    mat.disabled = main;
+    el("systemHint").hidden = !main;
+    el("multipleField").hidden = radio("system") === "mat";
+    el("tileField").hidden = covering !== "tile";
+    const thick = covering === "porcelain" || Number(el("tileMm").value || 8) > 9;
+    el("coverHint").textContent = covering === "other" ? "В прайсе есть нагреватели для плитки и керамогранита." :
+      thick ? "Маты для этого покрытия: 200 Вт/м²." : "Маты для плитки до 9 мм включительно: 150–160 Вт/м².";
   }
 
   function paintPlan(result) {
@@ -350,11 +385,14 @@
     cancelAnimationFrame(frame);
     frame = 0;
     window.clearTimeout(timer);
+    syncChoices();
     const input = readForm();
     document.getElementById("form").dataset.area = input.areaMode || "obstacles";
     const result = WF.calculate(input);
     latest = result;
+    forceLine = result.input.forceLine || null;
     paintPlan(result);
+    el("areaTag").textContent = Number.isFinite(result.area) ? ru(result.area, 2) + " м² свободно" : "Площадь —";
     const line = document.getElementById("liveLine");
     const dock = document.getElementById("dock");
     if (!result.ok) {
@@ -366,11 +404,19 @@
     } else {
       line.textContent = result.best.title + " · " + WF.ru(result.best.power, 0) + " Вт";
       dock.hidden = false;
-      dock.textContent = result.best.title + " · " + WF.ru(result.best.power, 0) + " Вт · смотреть ответ";
+      dock.textContent = money(result.best.quote.total) + (result.best.quote.complete ? "" : " + уточнения") + " · к смете ↓";
     }
     document.getElementById("report").innerHTML = reportHtml(result);
     const printBtn = document.getElementById("printBtn");
     const downloadBtn = document.getElementById("downloadBtn");
+    if (el("copyBtn")) el("copyBtn").addEventListener("click", async function () {
+      try {
+        await navigator.clipboard.writeText(plainText(result));
+        notify("Смета скопирована");
+      } catch {
+        notify("Копирование недоступно. Смету можно скачать.");
+      }
+    });
     const clearForce = document.getElementById("clearForce");
     if (printBtn) printBtn.addEventListener("click", function () { window.print(); });
     if (downloadBtn) downloadBtn.addEventListener("click", function () {
@@ -379,7 +425,7 @@
       a.href = URL.createObjectURL(blob);
       a.download = "teplyj-pol.txt";
       a.click();
-      URL.revokeObjectURL(a.href);
+      window.setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
     });
     if (clearForce) clearForce.addEventListener("click", function () {
       forceLine = null;
@@ -389,7 +435,7 @@
       btn.addEventListener("click", function () {
         forceLine = btn.getAttribute("data-line");
         render();
-        document.getElementById("report").scrollIntoView({ behavior: "smooth", block: "start" });
+        el("quoteTitle")?.focus();
       });
     });
     try { localStorage.setItem(KEY, JSON.stringify(readForm())); } catch (e) { /* частный режим */ }
@@ -560,15 +606,36 @@
   };
 
   function boot() {
+    let restorePlan = null;
+    window.addEventListener("beforeprint", function () {
+      const plan = el("printPlan");
+      if (!plan) return;
+      restorePlan = plan.open ? null : plan;
+      plan.open = true;
+    });
+    window.addEventListener("afterprint", function () {
+      if (restorePlan) restorePlan.open = false;
+      restorePlan = null;
+    });
     optionList(document.getElementById("roomType"), Object.keys(WF.ROOMS), function (id) { return id; }, function (id) { return WF.ROOMS[id].name; });
     optionList(document.getElementById("cityId"), WF.CITIES, function (c) { return c.id; }, function (c) { return c.name + " (" + c.outdoor + " °C)"; });
     document.getElementById("coverings").innerHTML = Object.keys(WF.COVERINGS).map(function (id) {
       const c = WF.COVERINGS[id];
       return '<label class="pick"><input type="radio" name="covering" value="' + id + '"><span>' + esc(c.short) + "</span></label>";
     }).join("");
+    const brands = [{ id: "either", name: "Все марки" }].concat(WF.BRANDS);
+    optionList(el("brand"), brands, function (b) { return b.id; }, function (b) { return b.id === "either" ? "Без предпочтений" : b.name; });
+    optionList(el("catalogBrand"), brands, function (b) { return b.id; }, function (b) { return b.name; });
+    optionList(el("furnitureKind"), WF.FURNITURE, function (o) { return WF.FURNITURE.indexOf(o); }, function (o) { return o.name; });
+    el("openCatalog").addEventListener("click", function () {
+      renderCatalog();
+      el("catalog").showModal();
+    });
+    el("catalogSearch").addEventListener("input", renderCatalog);
+    el("catalogBrand").addEventListener("change", renderCatalog);
     document.getElementById("examples").innerHTML =
       '<button type="button" data-example="bath">Ванная, плитка</button>' +
-      '<button type="button" data-example="living">Гостиная, ламинат</button>' +
+      '<button type="button" data-example="living">Гостиная, плитка</button>' +
       '<button type="button" data-example="kitchen">Кухня, отопление</button>';
 
     let stored = null;
@@ -579,10 +646,6 @@
     } else {
       writeForm(WF.EXAMPLES.bath);
     }
-
-    document.getElementById("palette").innerHTML = WF.FURNITURE.map(function (item, i) {
-      return '<button type="button" data-palette="' + i + '">' + esc(item.name) + "</button>";
-    }).join("");
 
     document.getElementById("form").addEventListener("input", function (event) {
       if (silent) return;
@@ -610,12 +673,18 @@
       selection = { kind: "obs", index: Number(btn.getAttribute("data-chip")) };
       if (latest) paintPlan(latest);
     });
-    document.getElementById("palette").addEventListener("click", function (event) {
-      const btn = event.target.closest("[data-palette]");
-      if (!btn) return;
-      const preset = WF.FURNITURE[Number(btn.getAttribute("data-palette"))];
+    el("addFurniture").addEventListener("click", function () {
+      const preset = WF.FURNITURE[Number(el("furnitureKind").value)];
       if (!preset) return;
       addFurniture(Object.assign({}, preset, { x: 0.2 + (items.length % 3) * 0.15, y: 0.2 }));
+    });
+    el("inspRotate").addEventListener("click", function () {
+      const item = selection && selection.kind === "obs" ? items[selection.index] : null;
+      if (!item) return;
+      item.angle = ((item.angle || 0) + 90) % 360;
+      el("inspAngle").value = item.angle;
+      forceLine = null;
+      render();
     });
     ["inspW", "inspH", "inspAngle", "inspGap"].forEach(function (id) {
       el(id).addEventListener("input", onInspector);
@@ -650,7 +719,7 @@
       setMode(null);
       writeForm(WF.EXAMPLES[id]);
       render();
-      document.getElementById("report").scrollIntoView({ behavior: "smooth", block: "start" });
+      notify("Пример загружен");
     });
     document.getElementById("dock").addEventListener("click", function () {
       document.getElementById("report").scrollIntoView({ behavior: "smooth", block: "start" });

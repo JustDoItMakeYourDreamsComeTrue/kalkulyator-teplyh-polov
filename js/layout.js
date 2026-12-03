@@ -87,18 +87,17 @@
 
     (input.obstacles || []).forEach(function (o, index) {
       const selected = opt.selection && opt.selection.kind === "obs" && opt.selection.index === index;
-      const active = input.areaMode !== "percent" || o.kind !== "furniture";
       const outline = polyPoints(WF.itemOutline(o), X, Y);
       const color = o.kind === "radiator" ? "#a5532e" : "#8a7b6a";
       const cx = o.x + o.w / 2;
       const cy = o.y + o.h / 2;
-      if (active && o.gap > 0) {
+      if (o.gap > 0) {
         parts.push('<polygon class="heat" clip-path="url(#room-' + uid + ')" points="' + outline +
           '" fill="none" stroke="' + color + '" stroke-opacity="0.23" stroke-width="' + (2 * o.gap * s) + '" stroke-linejoin="round"/>');
       }
       const clip = opt.interactive ? "" : ' clip-path="url(#room-' + uid + ')"';
       parts.push('<polygon data-obs="' + index + '"' + clip + ' points="' + outline +
-        '" fill="#f2e8db" stroke="' + (selected ? "#c24d24" : color) + '" opacity="' + (active ? 1 : 0.5) +
+        '" fill="#f2e8db" stroke="' + (selected ? "#c24d24" : color) +
         '" stroke-width="' + (selected ? 2.5 : 1.5) + '"/>');
       if (o.w * s > 60 && o.h * s > 18) {
         parts.push('<text class="heat" x="' + X(cx) + '" y="' + (Y(cy) + 4) +
@@ -165,8 +164,7 @@
       parts.push('<text x="' + X(0) + '" y="' + capY + '" font-size="14" font-weight="700" fill="#c24d24">шаг ' + esc(WF.ru(result.best.stepCm, 1)) + " см</text>");
     } else if (result.best && result.best.type === "mat") {
       parts.push('<text x="' + X(0) + '" y="' + capY + '" font-size="14" font-weight="700" fill="#c24d24">мат, полосы 50 см</text>');
-    } else if (result.best && result.best.type === "film") {
-      parts.push('<text x="' + X(0) + '" y="' + capY + '" font-size="14" font-weight="700" fill="#1f6a8a">плёнка ' + esc(WF.ru(input.filmWidth * 100, 0)) + " см</text>");
+
     }
 
     parts.push("</svg>");

@@ -120,37 +120,6 @@
     return true;
   }
 
-  function axisRect(pts) {
-    if (!pts || pts.length !== 4) return false;
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    pts.forEach(function (p) {
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y);
-      maxY = Math.max(maxY, p.y);
-    });
-    return pts.every(function (p) {
-      const onX = Math.abs(p.x - minX) <= 0.045 || Math.abs(p.x - maxX) <= 0.045;
-      const onY = Math.abs(p.y - minY) <= 0.045 || Math.abs(p.y - maxY) <= 0.045;
-      return onX && onY;
-    });
-  }
-
-  function pointInPoly(x, y, pts) {
-    let inside = false;
-    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-      const yi = pts[i].y;
-      const yj = pts[j].y;
-      if ((yi > y) === (yj > y)) continue;
-      const xCross = (pts[j].x - pts[i].x) * (y - yi) / ((yj - yi) || 1e-12) + pts[i].x;
-      if (x < xCross) inside = !inside;
-    }
-    return inside;
-  }
-
   function scaleShape(pts, L, W) {
     if (!pts || pts.length < 3) return rectShape(L, W);
     let maxX = 0;
@@ -176,16 +145,15 @@
     return below === "heated" ? 0.72 : 0.6;
   }
 
-  function voltageFactor(voltage, selfReg) {
-    const k = clamp(voltage, 200, 240) / 230;
-    return selfReg ? (0.55 + 0.45 * k) : (k * k);
+  function voltageFactor(voltage, ratedVoltage) {
+    return ratedVoltage ? (voltage / ratedVoltage) ** 2 : 1;
   }
 
   function normalize(raw) {
     const src = raw || {};
-    const city = cityById(src.cityId || "moscow");
-    const room = D.ROOMS[src.roomType] ? src.roomType : "living";
-    const covering = D.COVERINGS[src.covering] ? src.covering : "tile";
+    const city = cityById(src.cityId || "minsk");
+    const room = Object.hasOwn(D.ROOMS, src.roomType) ? src.roomType : "living";
+    const covering = src.covering == null || src.covering === "" ? "tile" : (Object.hasOwn(D.COVERINGS, src.covering) ? src.covering : "other");
     const length = num(src.length, 0);
     const width = num(src.width, 0);
     const obstacles = (Array.isArray(src.obstacles) ? src.obstacles : []).filter(function (o) { return o && num(o.w, 0) >= 0.15 && num(o.h, 0) >= 0.15; }).map(function (o) {
@@ -193,7 +161,7 @@
       const defaultGap = kind === "radiator" ? 20 : 10;
       return { name: String(o.name || "Предмет"), kind: kind, x: num(o.x, 0), y: num(o.y, 0),
         w: clamp(num(o.w, 0), 0.15, 40), h: clamp(num(o.h, 0), 0.15, 40),
-        angle: num(o.angle, 0) % 360, gap: clamp(num(o.gapCm, defaultGap), 0, 100) / 100 };
+        angle: num(o.angle, 0) % 360, gap: clamp(num(o.gapCm, defaultGap), kind === "radiator" ? 20 : 0, 100) / 100 };
     });
     function point(p) {
       const x = p && num(p.x, NaN);
@@ -212,28 +180,29 @@
       height: clamp(num(src.height, 2.7), 2.2, 6),
       above: src.above || (room === "balcony" ? "cold" : "heated"),
       below: src.below || (room === "balcony" ? "outdoor" : "heated"),
-      insulation: D.U[src.insulation] ? src.insulation : "unknown",
+      insulation: Object.hasOwn(D.U, src.insulation) ? src.insulation : "unknown",
       underlay: src.underlay || "unknown",
       windows: src.windows === "" || src.windows == null ? null : Math.max(0, num(src.windows, 0)),
       goal: src.goal === "main" ? "main" : "comfort",
       covering: covering,
-      system: ["mat", "cable", "film"].indexOf(src.system) >= 0 ? src.system : "auto",
+      tileMm: clamp(num(src.tileMm, 8), 1, 40),
+      includeInstall: src.includeInstall !== false,
+      system: src.goal === "main" && src.system === "mat" ? "cable" : (["mat", "cable"].includes(src.system) ? src.system : "auto"),
       allowMultipleCable: src.allowMultipleCable === true,
-      brand: src.brand === "grandmeyer" || src.brand === "either" ? src.brand : "warmehaus",
+      brand: D.BRANDS.some(function (brand) { return brand.id === src.brand; }) ? src.brand : "either",
       screed: src.screed === "yes" || src.screed === "no" ? src.screed : "unknown",
       exposure: ["two", "all", "none"].indexOf(src.exposure) >= 0 ? src.exposure : (room === "balcony" ? "all" : "one"),
       areaMode: src.areaMode === "percent" ? "percent" : "obstacles",
       percent: clamp(num(src.percent, 80), 10, 100),
       obstacles: obstacles,
-      wallGap: clamp(num(src.wallGapCm, 10), 0, 100) / 100,
+      wallGap: clamp(num(src.wallGapCm, 10), 5, 100) / 100,
       thermostat: point(src.thermostat),
       sensor: point(src.sensor),
       start: point(src.start),
-      voltage: Math.abs(num(src.voltage, 230) - 220) < Math.abs(num(src.voltage, 230) - 230) ? 220 : 230,
+      voltage: num(src.voltage, 220) === 230 ? 230 : 220,
       tariff: src.tariff === "" || src.tariff == null ? null : Math.max(0, num(src.tariff, 0)),
       statWall: ["top", "left", "right"].indexOf(src.statWall) >= 0 ? src.statWall : "bottom",
       shape: cleanShape(src.shape, length, width),
-      filmWidth: Number(src.filmWidth) === 1 ? 1 : 0.5,
       indoor: src.indoor === "" || src.indoor == null ? null : clamp(num(src.indoor, 20), 10, 30),
       forceLine: src.forceLine || null
     };
@@ -322,47 +291,6 @@
     return clamp(q, floorMin, covering.hardMaxQ);
   }
 
-  function bandsFor(zone, width, gap, cut, maxLength, target) {
-    let best = { bands: [], area: 0, distance: Infinity };
-    for (const along of ["x", "y"]) {
-      const section = along === "x" ? zone.horizontal : zone.vertical;
-      const box = section.box;
-      const pitch = width + gap;
-      const inset = Math.min(width, Math.max(0, box.h - width));
-      const phases = [0, box.h % pitch, inset / 8, inset / 4, inset / 2, inset * 0.75, inset];
-      const marks = zone.obstacles.flatMap(function (o) {
-        const ys = WF.itemOutline(o).map(function (p) { return along === "x" ? p.y : p.x; });
-        return [Math.min(...ys) - o.gap, Math.max(...ys) + o.gap];
-      });
-      marks.forEach(function (y) { phases.push(((y - box.y) % pitch + pitch) % pitch); });
-      for (const phase of new Set(phases.map(function (v) { return Math.round(v * 10000) / 10000; }))) {
-        const bands = [];
-        let area = 0;
-        let distance = Infinity;
-        for (let y = box.y + phase; y + width <= box.y + box.h + 1e-7; y += pitch) {
-          section.spans(y, y + width).forEach(function ([a, b]) {
-            while (a < b - 1e-7) {
-              let len = Math.min(b - a, maxLength);
-              if (cut) len = Math.floor((len + 1e-7) / cut) * cut;
-              if (len < (cut || 0.18)) break;
-              const band = along === "x" ? { x: a, y: y, w: len, h: width } : { x: y, y: a, w: width, h: len };
-              const dx = Math.max(band.x - target.x, target.x - band.x - band.w, 0);
-              const dy = Math.max(band.y - target.y, target.y - band.y - band.h, 0);
-              distance = Math.min(distance, Math.hypot(dx, dy));
-              bands.push(band);
-              area += len * width;
-              a += len;
-            }
-          });
-        }
-        if (area > best.area + 0.005 || (area >= best.area - 0.005 && distance < best.distance)) {
-          best = { bands: bands, area: area, along: along, distance: distance };
-        }
-      }
-    }
-    return best;
-  }
-
   function statFor(input) {
     const aim = {
       bottom: { x: input.length / 2, y: 0 }, top: { x: input.length / 2, y: input.width },
@@ -421,56 +349,34 @@
     return null;
   }
 
-  function maxStripLen(specific, width) {
-    const aPerM = specific * width / 230;
-    const byCurrent = aPerM > 0 ? 8 / aPerM : 8;
-    const cap = width >= 0.9 ? 8 : 10;
-    return Math.max(1, Math.floor(Math.min(cap, byCurrent) / 0.25) * 0.25);
-  }
-
-  function matPacks(products, area) {
-    const items = products.slice().sort(function (a, b) { return a.area - b.area; });
-    const packs = [];
-    function push(arr) {
-      let covered = 0;
-      let power = 0;
-      for (let i = 0; i < arr.length; i++) { covered += arr[i].area; power += arr[i].power; }
-      if (covered > area + 1e-7) return;
-      if (covered < Math.min(area * 0.72, area - 0.05) && covered < area - 0.4) return;
-      if (covered < 0.4) return;
-      packs.push({ products: arr.slice(), covered: covered, power: power, n: arr.length });
-    }
-    for (let i = 0; i < items.length; i++) push([items[i]]);
-    for (let i = 0; i < items.length; i++) {
-      for (let j = i; j < items.length; j++) push([items[i], items[j]]);
-    }
-    const largest = items.length ? items[items.length - 1].area : 0;
-    if (area > largest + 0.15) {
-      for (let i = 0; i < items.length; i++) {
-        for (let j = i; j < items.length; j++) {
-          for (let k = j; k < items.length; k++) push([items[i], items[j], items[k]]);
-        }
+  function quoteFor(pieces, includeInstall) {
+    const cents = function (value) { return Math.round(value * 100); };
+    let product = 0;
+    let tape = 0;
+    let install = 0;
+    let tapeMissing = false;
+    let installMissing = false;
+    pieces.forEach(function (p) {
+      product += p.qty * cents(p.price);
+      if (p.tape === null) tapeMissing = true;
+      else tape += p.qty * cents(p.tape);
+      if (includeInstall) {
+        if (p.install === null) installMissing = true;
+        else install += p.qty * cents(p.install);
       }
-    }
-    packs.sort(function (a, b) { return (b.covered - 0.35 * b.n) - (a.covered - 0.35 * a.n) || a.n - b.n; });
-    return packs[0] || null;
+    });
+    return { currency: D.CURRENCY, product: product / 100, tape: tape / 100, install: install / 100,
+      total: (product + tape + install) / 100, tapeMissing: tapeMissing,
+      installMissing: installMissing, includeInstall: includeInstall, complete: !tapeMissing && !installMissing };
   }
 
   function collapsePieces(pieces) {
-    const out = [];
+    const out = new Map();
     pieces.forEach(function (p) {
-      const found = out.filter(function (x) { return x.sku === p.sku && x.power === p.power; })[0];
-      if (found) found.qty += 1;
-      else out.push({
-        sku: p.sku,
-        name: p.name,
-        qty: 1,
-        power: p.power,
-        area: p.area,
-        length: p.length
-      });
+      if (out.has(p.sku)) out.get(p.sku).qty += 1;
+      else out.set(p.sku, Object.assign({}, p, { qty: 1 }));
     });
-    return out;
+    return Array.from(out.values());
   }
 
   function packCircuits(loads) {
@@ -491,61 +397,39 @@
     return bins;
   }
 
-  function feederFor(watts) {
-    const amps = watts / 230;
-    if (watts <= 2000) return { mm2: 1.5, breaker: 10, amps: amps };
-    if (watts <= 3600) return { mm2: 2.5, breaker: 16, amps: amps };
-    if (watts <= 5700) return { mm2: 4, breaker: 25, amps: amps };
-    return { mm2: 6, breaker: 32, amps: amps };
-  }
-
-  function baseOption(line, extra) {
+  function baseOption(line) {
     return {
-      lineId: line.id,
-      type: line.kind,
-      brand: line.brand,
-      brandName: line.brandName,
-      title: line.title,
-      blurb: line.blurb,
-      pros: (line.pros || []).slice(),
-      cons: (line.cons || []).slice(),
-      needsScreed: !!line.needsScreed,
-      selfReg: !!line.selfReg,
-      coldLead: line.coldLead || 0,
-      fixedStep: line.stepCm || null,
-      badFit: false,
-      overSoft: false
+      lineId: line.id, type: line.kind, brand: line.brand, brandName: line.brandName, title: line.title,
+      needsScreed: !!line.needsScreed, coldLead: line.coldLead || 0, fixedStep: line.stepCm || null,
+      ratedVoltage: line.ratedVoltage, tapeIncluded: !!line.tapeIncluded, pros: [], cons: []
     };
   }
 
-  function filmAllowed(line, input, covering) {
-    const onTile = covering.id === "tile" || covering.id === "porcelain";
-    if (onTile && input.system !== "film" && input.forceLine !== line.id) return false;
-    const density = line.selfReg ? line.specificRun : line.specificCold;
-    if (density > covering.hardMaxQ + 0.5) return false;
-    return true;
-  }
-
   function buildMat(line, ctx) {
-    if (line.specific > ctx.covering.hardMaxQ + 0.5) return null;
-    const layout = ctx.matLayout || (ctx.matLayout = bandsFor(ctx.zone, 0.5, 0, 0, Infinity, ctx.start));
-    const pack = matPacks(line.products, layout.area);
-    if (!pack) return null;
+    const group = ctx.input.covering === "porcelain" || ctx.input.tileMm > 9 ? "thick" : "thin";
+    if (ctx.input.goal !== "comfort" || line.matGroup !== group) return null;
+    const factor = voltageFactor(ctx.input.voltage, line.ratedVoltage);
+    const products = line.products.filter(function (item) { return item.power / item.area * factor <= ctx.covering.hardMaxQ; });
+    const candidates = ctx.matLayouts || (ctx.matLayouts = WF.matLayouts(ctx.zone, line.width));
+    const layout = WF.fitMat(candidates, products, line.width, ctx.start);
+    if (!layout) return null;
     const opt = baseOption(line);
-    opt.products = pack.products;
+    opt.products = layout.products;
     opt.layout = layout;
-    opt.covered = pack.covered;
-    opt.power = pack.power;
-    opt.powerRun = pack.power;
-    opt.specific = line.specific;
-    opt.pieceCount = pack.n;
-    opt.overSoft = line.specific > ctx.covering.softMaxQ + 0.5;
+    opt.covered = layout.area;
+    opt.power = opt.products.reduce(function (sum, p) { return sum + p.power; }, 0);
+    opt.specific = opt.power / opt.covered;
+    opt.pieceCount = opt.products.length;
+    opt.blurb = "Мат шириной 50 см для укладки под плитку без толстой стяжки.";
+    opt.pros.push("Шаг кабеля задан сеткой.", "Можно экономить высоту пола.");
+    opt.cons.push("Сетку разворачивают между полосами. Кабель и муфты сохраняют целыми.");
     return opt;
   }
 
   function buildCable(line, ctx) {
-    if (line.needsScreed && ctx.input.screed === "no") return null;
+    if ((line.needsScreed && ctx.input.screed !== "yes") || (ctx.input.goal === "main" && !line.twinCore)) return null;
     const trials = [];
+    const factor = voltageFactor(ctx.input.voltage, line.ratedVoltage);
     const maxN = ctx.input.allowMultipleCable ? Math.min(8, Math.max(1, Math.ceil(ctx.area / 1.2))) : 1;
     const minCovered = Math.min(ctx.area * (maxN === 1 ? 0.30 : 0.45), ctx.area - 0.12);
     for (let n = 1; n <= maxN; n++) {
@@ -554,10 +438,12 @@
         for (let step = Math.floor(maxStep * 2 + 1e-7) / 2; step >= line.stepMin; step -= 0.5) {
           const covered = n * section.length * step / 100;
           const q = section.power * n / covered;
-          if (q > ctx.covering.hardMaxQ + 1 || q < 80) continue;
+          if (q * factor > ctx.covering.hardMaxQ || q * factor < 80) continue;
           if (covered < minCovered) continue;
-          const heatPenalty = ctx.input.goal === "main" ? Math.max(0, ctx.loss.watts - Math.min(ctx.qSurface, q * ctx.eta) * covered) / 25 : 0;
-          const rank = Math.abs(q - ctx.targetQ) + (1 - covered / ctx.area) * 100 + (n - 1) * 12 + heatPenalty;
+          const heatGap = Math.max(0, ctx.loss.watts - Math.min(ctx.qSurface, q * ctx.eta * factor) * covered);
+          const shortfall = ctx.input.goal === "main" ? Math.max(0, D.MAIN_COVERAGE - covered / ctx.roomArea) : 0;
+          const mainPenalty = ctx.input.goal === "main" ? Math.min(60, heatGap / 25) + (shortfall > 1e-7 ? 300 + shortfall * 250 : 0) : 0;
+          const rank = Math.abs(q * factor - ctx.targetQ) + (1 - covered / ctx.area) * 100 + (n - 1) * 12 + mainPenalty;
           trials.push({ rank: rank, section: section, n: n, step: step, covered: covered, q: q });
         }
       }
@@ -591,111 +477,54 @@
       opt.products = Array(trial.n).fill(trial.section);
       opt.covered = trial.covered;
       opt.power = trial.section.power * trial.n;
-      opt.powerRun = opt.power;
       opt.specific = trial.q;
       opt.stepCm = trial.step;
       opt.pieceCount = trial.n;
-      opt.overSoft = trial.q > ctx.covering.softMaxQ + 0.5;
-      opt.tapeCm = clamp(Math.round(trial.step / line.stepGrid) * line.stepGrid, line.stepMin, line.stepMax);
+      opt.blurb = line.needsScreed ? "Двужильный нагревательный кабель для монтажа в стяжку." : "Двужильный нагревательный кабель для обхода мебели и вырезов.";
+      opt.pros.push("Длина секции целиком проверена на плане.");
+      opt.cons.push("Проверьте допустимый шаг и радиус изгиба по паспорту секции.");
       opt.layout = { paths: paths, along: along };
       return opt;
     }
     return null;
   }
 
-  function buildFilm(line, ctx) {
-    if (!filmAllowed(line, ctx.input, ctx.covering)) return null;
-    const maxLen = maxStripLen(line.specificCold, ctx.input.filmWidth);
-    const layout = bandsFor(ctx.zone, ctx.input.filmWidth, 0.02, 0.25, maxLen, ctx.start);
-    const covered = layout.area;
-    if (covered < Math.min(0.45, ctx.area * 0.35)) return null;
-    const opt = baseOption(line);
-    opt.covered = covered;
-    opt.power = covered * line.specificCold;
-    opt.powerRun = covered * line.specificRun;
-    opt.specific = line.specificRun;
-    opt.layout = layout;
-    opt.maxStrip = maxLen;
-    opt.overSoft = line.specificRun > ctx.covering.softMaxQ + 0.5;
-    const onTile = ctx.covering.id === "tile" || ctx.covering.id === "porcelain";
-    opt.badFit = onTile || (ctx.room.wet && line.kind === "film");
-    const pieceArea = Math.min(covered, D.CIRCUIT_LIMIT_W / line.specificCold);
-    const n = Math.max(1, Math.ceil(covered / pieceArea - 1e-6));
-    const products = [];
-    for (let i = 0; i < n; i++) {
-      const area = covered / n;
-      products.push({
-        sku: line.id + "-cut",
-        name: line.title + ", " + ru(area, 2) + " м²",
-        area: area,
-        power: area * line.specificCold,
-        length: null
-      });
-    }
-    opt.products = products;
-    opt.pieceCount = n;
-    return opt;
-  }
-
   function finishOption(opt, ctx) {
-    const v = voltageFactor(ctx.input.voltage, opt.selfReg);
-    opt.voltageFactor = v;
-    opt.powerAtVoltage = opt.powerRun * v;
-    const qUp = Math.min(ctx.qSurface, opt.specific * ctx.eta * v);
+    const v = voltageFactor(ctx.input.voltage, opt.ratedVoltage);
+    opt.powerAtVoltage = opt.power * v;
+    opt.current = opt.powerAtVoltage / ctx.input.voltage;
+    opt.specificAtVoltage = opt.specific * v;
+    const qUp = Math.min(ctx.qSurface, opt.specificAtVoltage * ctx.eta);
     opt.usefulW = qUp * opt.covered;
-    opt.surfaceLimited = opt.specific * ctx.eta * v > ctx.qSurface + 3;
+    opt.surfaceLimited = opt.specificAtVoltage * ctx.eta > ctx.qSurface + 3;
     opt.zoneArea = ctx.area;
-    const loads = opt.products.map(function (p) { return p.power; });
-    opt.circuits = packCircuits(loads);
-    opt.feeder = feederFor(opt.power);
+    opt.roomShare = opt.covered / ctx.roomArea;
+    opt.circuits = packCircuits(opt.products.map(function (p) { return p.power * v; }));
     opt.pieces = collapsePieces(opt.products);
     opt.pieces.forEach(function (p) {
-      p.resistance = opt.selfReg ? null : (230 * 230) / p.power;
-      p.amps = p.power / 230;
+      p.resistance = opt.ratedVoltage ? opt.ratedVoltage ** 2 / p.power : null;
+      p.amps = p.power * v / ctx.input.voltage;
     });
-    if (opt.overSoft) opt.cons = opt.cons.concat(["Для этого покрытия мощность на верхней границе. Предел температуры на регуляторе обязателен."]);
-    if (opt.surfaceLimited) opt.cons = opt.cons.concat(["В комнату придёт меньше паспортных ватт: пол упрётся в допустимую температуру поверхности."]);
-    if (opt.pieceCount > 1) opt.cons = opt.cons.concat(["Несколько контуров: у каждого свой холодный конец и свой датчик, если контуров больше, чем тянет один регулятор."]);
-    if (opt.needsScreed && ctx.input.screed === "no") opt.cons = opt.cons.concat(["Производитель закладывает стяжку не меньше 3 см. Для ремонта без подъёма пола этот кабель не подходит."]);
-    const gap = ctx.area - opt.covered;
-    if (opt.type === "mat" && gap > 0.25) {
-      opt.cons = opt.cons.concat(["Свободными останутся около " + ru(gap, 2) + " м²: готовый мат меньше зоны, кабель на нём не наращивают."]);
-    }
+    opt.quote = quoteFor(opt.pieces, ctx.input.includeInstall);
+    if (opt.surfaceLimited) opt.cons.push("Теплоотдача ограничена температурой поверхности.");
+    if (opt.pieceCount > 1) opt.cons.push("У каждой секции отдельный холодный конец.");
     return opt;
   }
 
   function scoreOption(opt, ctx) {
-    let s = 100;
-    s -= Math.abs(opt.specific - ctx.targetQ) * 0.45;
-    const cover = ctx.area > 0 ? opt.covered / ctx.area : 0;
-    s -= (1 - Math.min(1, cover)) * 70;
-    s -= Math.max(0, opt.pieceCount - 1) * 6;
-    if (ctx.input.brand === opt.brand) s += 8;
-    if (ctx.input.brand === "either" && opt.brand === "warmehaus") s += 3;
+    const share = Math.min(1, opt.covered / ctx.area);
+    let score = 100 - Math.abs(opt.specificAtVoltage - ctx.targetQ) * 0.45 - (1 - share) * 70;
+    score -= (opt.pieceCount - 1) * 6;
+    if (ctx.input.brand === opt.brand) score += 15;
     if (ctx.input.goal === "main") {
-      const gap = ctx.loss.watts - opt.usefulW;
-      if (gap > 0) s -= Math.min(45, gap / 25);
-      else s += 8;
-    } else if (opt.specific > ctx.targetQ) {
-      s -= (opt.specific - ctx.targetQ) * 0.25;
+      if (opt.roomShare + 1e-7 >= D.MAIN_COVERAGE) score += 300;
+      else score += opt.roomShare * 100;
+      if (opt.usefulW >= ctx.loss.watts) score += 100;
+      else score -= Math.min(60, (ctx.loss.watts - opt.usefulW) / 25);
+    } else if (opt.type === "mat" && share >= 0.55) {
+      score += 20;
     }
-    if (opt.type === "mat" && opt.pieceCount === 1 && cover >= 0.9 && ctx.covering.prefers === "mat") s += 14;
-    if (opt.type === "film" && ctx.covering.prefers === "film") s += 18;
-    if (ctx.covering.prefers === "film" && opt.type !== "film") {
-      s -= ctx.input.screed === "yes" ? 14 : 26;
-    }
-    if (opt.type === "cable" && ctx.input.obstacles.length >= 2) s += 10;
-    if (opt.selfReg && ctx.input.goal === "comfort") s += 6;
-    if (opt.needsScreed && ctx.input.screed === "no") s -= 30;
-    else if (opt.needsScreed && ctx.input.screed === "unknown") s -= 12;
-    else if (opt.needsScreed && ctx.input.screed === "yes") s += 6;
-    if (opt.type === "film" && ctx.room.wet) s -= 38;
-    if (opt.overSoft) s -= 12;
-    if (opt.badFit) s -= 25;
-    if (ctx.input.system !== "auto" && opt.type !== ctx.input.system) s -= 400;
-    if (ctx.input.forceLine && opt.lineId === ctx.input.forceLine) s += 1000;
-    opt.score = s;
-    return s;
+    return score;
   }
 
   function limitTemp(input, covering, loss) {
@@ -703,19 +532,9 @@
     return covering.surface;
   }
 
-  function thermostatText(opt, input, limitC) {
-    const n = opt.circuits.length;
-    let model;
-    if (opt.brand === "grandmeyer") {
-      model = input.goal === "main"
-        ? "Grand Meyer HW-500 (пол и воздух, расписание). Для простого комфорта хватает MST-1, для управления с телефона — W350."
-        : "Grand Meyer MST-1 с датчиком пола. Расписание нужно — берите HW-500.";
-    } else {
-      model = input.goal === "main"
-        ? "программируемый терморегулятор WÄRMEHAUS с датчиком пола и воздуха."
-        : "терморегулятор WÄRMEHAUS с выносным датчиком пола.";
-    }
-    return (n === 1 ? "Один регулятор: " : ru(n, 0) + " регулятора: ") + model + " Коммутация до 16 А. Предел пола выставьте на " + ru(limitC, 0) + " °C. Регулятор другой марки тоже подойдёт, если у него есть выносной датчик пола и он держит этот ток.";
+  function thermostatText(opt, limitC) {
+    return "Понадобится регулятор с датчиком пола. Ограничение температуры поверхности в расчёте " +
+      ru(limitC, 0) + " °C. Регулятор и подключение оцениваются отдельно.";
   }
 
   function shoppingSentence(opt) {
@@ -727,22 +546,10 @@
     return bits.join("; ");
   }
 
-  function electricSentence(opt, limitC) {
-    const amps = opt.power / 230;
-    const n = opt.circuits.length;
-    let s = "паспорт " + ru(opt.power, 0) + " Вт, ток " + ru(amps, 1) + " А";
-    if (n === 1) {
-      s += ", автомат C" + opt.feeder.breaker + ", медь " + ru(opt.feeder.mm2, 1) + " мм²";
-    } else {
-      s += ", " + ru(n, 0) + " линии, на каждую автомат не выше C16 и медь 2,5 мм², пока контур до 3,2 кВт";
-    }
-    s += ", УЗО 30 мА тип A, предел пола " + ru(limitC, 0) + " °C";
-    return s;
-  }
-
-  function tapeMeters(rect, along) {
-    if (along === "y") return (Math.floor(rect.h / 0.5) + 1) * rect.w;
-    return (Math.floor(rect.w / 0.5) + 1) * rect.h;
+  function electricSentence(opt, input) {
+    return "Расчётный ток около " + ru(opt.current, 1) + " А при " + input.voltage +
+      " В. Подключение, защиту и нагрузку регулятора сверяют с паспортом секции и условиями монтажа" +
+      (opt.ratedVoltage ? "" : ". В прайсе не указано номинальное напряжение секции, поэтому ток оценён по указанной мощности");
   }
 
   function buildGeometry(opt, ctx) {
@@ -752,30 +559,8 @@
     const paths = (opt.layout.paths || []).map(function (path, i) {
       return path.map(function (p) { return { x: p.x, y: p.y, circuit: i + 1 }; });
     });
-    const near = function (b, target) {
-      return { x: clamp(target.x, b.x, b.x + b.w), y: clamp(target.y, b.y, b.y + b.h) };
-    };
     const distance = function (a, b) { return Math.hypot(a.x - b.x, a.y - b.y); };
-    const order = (opt.layout.bands || []).slice().sort(function (a, b) {
-      return distance(near(a, ctx.start), ctx.start) - distance(near(b, ctx.start), ctx.start);
-    });
-    let remaining = opt.covered;
-    const bands = [];
-    for (const b of order) {
-      if (remaining <= 1e-7) break;
-      const width = along === "x" ? b.h : b.w;
-      const len = Math.min(along === "x" ? b.w : b.h, remaining / width);
-      const band = Object.assign({}, b);
-      if (along === "x") {
-        if (ctx.start.x > b.x + b.w / 2) band.x += b.w - len;
-        band.w = len;
-      } else {
-        if (ctx.start.y > b.y + b.h / 2) band.y += b.h - len;
-        band.h = len;
-      }
-      bands.push(band);
-      remaining -= len * width;
-    }
+    const bands = opt.layout.bands || [];
     const target = input.sensor || { x: stat.x + stat.inward.x * 0.4, y: stat.y + stat.inward.y * 0.4 };
     let sensor = paths.length ? cableSensor(paths, target, stepM, zone) : null;
     if (bands.length) {
@@ -786,7 +571,7 @@
         if (!sensor || distance(pos, target) < distance(sensor, target)) sensor = pos;
       }
     }
-    const start = paths.length ? paths[0][0] : (bands.length ? near(bands[0], ctx.start) : null);
+    const start = paths.length ? paths[0][0] : (opt.layout.start || null);
     const leadDistance = paths.length ? Math.max(...paths.map(function (path) { return distance(stat, path[0]); }))
       : (start ? distance(stat, start) : 0);
     return { zone: zone.rect, gap: input.wallGap, obstacles: input.obstacles, paths: paths, bands: bands, along: along,
@@ -795,46 +580,13 @@
   }
 
   function layersFor(opt, input, covering) {
-    const coldBelow = input.below !== "heated";
-    if (opt.type === "film") {
-      const layers = [
-        { t: "Ровное основание", d: "Стяжка или настил без ям и мусора. Плёнка не должна висеть над пустотой." },
-        { t: "Подложка под инфракрасную плёнку", d: "Отражающая, с лавсановым покрытием, 3 мм. Голую алюминиевую фольгу не кладите: она может замкнуть медные шины." },
-        { t: opt.title, d: "Полосы шириной " + ru(input.filmWidth * 100, 0) + " см, не внахлёст. Резать только по линии отреза, шаг 25 см. Между полосами около 2 см. Отступы от препятствий указаны на плане." },
-        { t: "Полиэтилен", d: "Сплошным полотном поверх плёнки, с нахлёстом. Он закрывает контакты от влаги и стяжки." }
-      ];
-      if (covering.hardLayer) layers.push({ t: "Жёсткий лист", d: "ГВЛ или фанера 6–8 мм. Линолеум и ковролин на плёнку напрямую не кладут." });
-      layers.push({ t: covering.name, d: covering.note });
-      return layers;
-    }
-    if (opt.needsScreed) {
-      const xps = coldBelow ? "XPS 50 мм" : "XPS 20–30 мм";
-      return [
-        { t: "Плита", d: "Несущее основание, убранное от мусора." },
-        { t: xps, d: coldBelow ? "Снизу холод. Этот слой экономит больше, чем спор о бренде кабеля." : "Даже над тёплой квартирой тонкий XPS уменьшает прогрев плиты. Если высоту жалко — можно без него, расход вырастет." },
-        { t: "Плёнка и монтажная лента", d: "По утеплителю — разделительная плёнка. Ленту кладут поперёк будущих витков, примерно через каждые 0,5 м." },
-        { t: opt.title, d: "Кабель в зажимах ленты, без пересечений. Муфта холодного конца лежит на полу, не в стене." },
-        { t: "Стяжка минимум 3 см", d: "Над кабелем THC20 производитель указывает не меньше 3 см. Пока стяжка не набрала прочность, пол не включают. Ориентир для цемента — 28 суток." },
-        { t: covering.name, d: covering.note }
-      ];
-    }
-    const layers = [
-      { t: "Готовая стяжка", d: "Обеспылить и загрунтовать. Клей по пыли не держит кабель." }
+    return [
+      { t: "Основание пола", d: "Ровное, прочное и подготовленное по инструкции к клею или стяжке." },
+      { t: opt.title, d: opt.type === "mat" ? "Мат раскладывается полосами по 50 см." : "Цельная секция кабеля укладывается по схеме." },
+      { t: opt.needsScreed ? "Стяжка" : "Плиточный клей или подходящая смесь",
+        d: "Допустимую толщину слоя и время до включения проверьте в паспорте нагревателя и смеси." },
+      { t: covering.name, d: input.covering === "tile" ? "Толщина " + ru(input.tileMm, 1) + " мм." : "Покрытие для укладки по нагревательной системе." }
     ];
-    if (coldBelow) {
-      layers.push({ t: "Сначала утеплитель, если можно поднять пол", d: "XPS 30–50 мм и тонкая стяжка поверх. Клей и мат прямо на пенопласт не кладут: пол будет гулять." });
-    } else {
-      layers.push({ t: "Без толстого утеплителя", d: "Снизу тёплое помещение, уровень поднимать не нужно. Часть тепла уйдёт в перекрытие — для комфортного пола это обычная плата." });
-    }
-    layers.push({
-      t: opt.title,
-      d: opt.type === "mat"
-        ? "Полосы сетки 50 см. Сетку режут и разворачивают, кабель не режут. Шаг на мате " + ru(opt.fixedStep, 0) + " см."
-        : "Тонкий кабель в клее или в неглубокой штробе без воздушных карманов. Шаг держат постоянным."
-    });
-    layers.push({ t: "Клей или нивелир", d: "Закрыть кабель целиком, обычно 5–10 мм над жилой. Пустот под плиткой не оставлять." });
-    layers.push({ t: covering.name, d: covering.note });
-    return layers;
   }
 
   function stepsFor(opt, input, geometry, limitC) {
@@ -845,26 +597,16 @@
       steps.push("Начинайте укладку с отмеченной точки старта. " + (geometry.along === "x"
         ? "Витки ведите вдоль длинной стороны, по горизонтали на плане."
         : "Витки ведите вдоль длинной стороны, по вертикали на плане.") + " Шаг " + ru(opt.stepCm, 1) + " см между центрами жил.");
-      if (Math.abs(opt.stepCm - opt.tapeCm) >= 0.4) {
-        steps.push("Расчётный шаг " + ru(opt.stepCm, 1) + " см. Ближняя риска монтажной ленты — " + ru(opt.tapeCm, 1) + " см. Отмеряйте шаг по схеме. Кабель не подрезайте и не оставляйте бухтой.");
-      } else {
-        steps.push("Шаг совпадает с риской ленты " + ru(opt.tapeCm, 1) + " см. Держите его одинаковым на всей зоне, иначе появятся тёплые и холодные полосы.");
-      }
+      steps.push("При монтаже шаблон шага сверяют с паспортом секции. Нагревательный кабель нельзя пересекать, укорачивать или оставлять бухтой.");
       if (opt.pieceCount > 1) steps.push("На плане " + ru(opt.pieceCount, 0) + " отдельные секции. У каждой свой старт и непрерывный маршрут.");
-    } else if (opt.type === "mat") {
-      steps.push("Раскатайте мат от отмеченного старта полосами по 50 см. Дошли до стены или до препятствия — режьте только сетку, разворачивайте полотно. Кабель, муфту и концевик не резать.");
-      steps.push("Фабричный шаг кабеля на этом мате " + ru(opt.fixedStep, 0) + " см. Не растягивайте сетку, чтобы «дотянуть» до большей площади.");
     } else {
-      steps.push("Разложите полосы плёнки шириной " + ru(input.filmWidth * 100, 0) + " см по плану. Длинная сторона полосы — " + (geometry.along === "x" ? "горизонталь" : "вертикаль") + " плана. Одна полоса не длиннее " + ru(opt.maxStrip, 1) + " м, дальше шину не грузят, режут и подключают параллельно.");
-      steps.push("Резать только по светлой линии отреза, кратно 25 см. Шины на срезе изолировать, контакты поставить на медную шину и обжать. Полосы соединяют параллельно, не последовательно.");
+      steps.push("Разложите мат полосами по 50 см по схеме. При поворотах режут только сетку. Нагревательный кабель, муфты и концевики сохраняют целыми.");
+      steps.push(opt.fixedStep ? "Шаг на сетке " + ru(opt.fixedStep, 0) + " см." : "Шаг задан сеткой вашего мата.");
     }
     steps.push("Датчик пола размещают по схеме в гофре с заглушкой. Проверьте расстояние до стены и длину гофры по инструкции терморегулятора.");
-    if (opt.coldLead) steps.push("Холодный конец " + ru(opt.coldLead, 1) + " м. Муфта остаётся на полу в зоне обогрева. В стену уходит только холодный провод. Если длины не хватает до регулятора, его наращивают обычным медным проводом, греющую часть не трогают.");
-    steps.push("До заливки и после неё измерьте сопротивление каждого контура и сравните с паспортом. Ориентир по закону Ома на " + ru(input.voltage, 0) + " В указан в списке секций.");
-    steps.push("Не включайте пол, пока клей или стяжка не наберут прочность. На регуляторе сразу поставьте предел " + ru(limitC, 0) + " °C. Питание — отдельная линия с УЗО 30 мА. Кабель на полу не пересекать, не укорачивать и не укладывать вплотную ближе допуска производителя.");
-    if (opt.pieceCount > 1 && opt.circuits.length > 1) {
-      steps.push("На один терморегулятор — не больше 3,2 кВт и 16 А. Здесь контуры разведены на " + ru(opt.circuits.length, 0) + " регулятора. У каждой зоны свой датчик пола.");
-    }
+    if (opt.coldLead) steps.push("Холодный конец " + ru(opt.coldLead, 1) + " м. Муфта остаётся на полу в зоне обогрева. В стену уходит только холодный провод. Требуемую длину подключения сверьте перед монтажом.");
+    steps.push("До заливки и после неё измерьте сопротивление каждого контура и сравните с паспортом. Фактическое значение должно соответствовать паспорту.");
+    steps.push("Не включайте пол, пока клей или стяжка не наберут прочность. На регуляторе сразу поставьте предел " + ru(limitC, 0) + " °C. Соблюдайте инструкцию производителя и проверьте подключение с электриком.");
     return steps;
   }
 
@@ -873,23 +615,13 @@
       const direction = geometry.along === "x" ? "горизонтально" : "вертикально";
       return "Основные витки идут " + direction + ". Сплошная линия показывает маршрут целой секции, пунктир — прямое расстояние до регулятора. Кружок на другом конце обозначает конец секции.";
     }
-    if (opt.type === "mat") return "На плане показаны полосы мата шириной 50 см. Точки разворота сетки уточняют при укладке.";
-    return "Полосы плёнки показаны с учётом линий реза. Подключение полос — параллельное.";
+    return "На плане показаны полосы мата шириной 50 см. Цвет разделяет рулоны, а точки поворота сетки уточняются при укладке.";
   }
 
   function whyText(opt, ctx) {
-    const covering = ctx.covering;
-    const goal = ctx.input.goal === "main" ? "основного отопления" : "комфортного подогрева";
-    if (opt.type === "film") {
-      return "Под " + (covering.under || covering.short.toLowerCase()) + " для " + goal + " лучше сухая плёнка: пол не заливают, а температуру держат датчиком на " + ru(ctx.limitC, 0) + " °C.";
-    }
-    if (opt.type === "mat") {
-      return "Под " + (covering.under || covering.short.toLowerCase()) + " для " + goal + " удобнее мат: шаг уже ровный, стяжка не нужна, площадь попадает в готовый кусок.";
-    }
-    if (opt.needsScreed) {
-      return "Под " + (covering.under || covering.short.toLowerCase()) + " при заливке стяжки кабель " + opt.title + " точнее попадает в нужные ватты за счёт шага.";
-    }
-    return "Под " + (covering.under || covering.short.toLowerCase()) + " кабель лучше мата: зону неудобно закрыть одним готовым полотном, а шагом набирается нужная мощность.";
+    const percent = ru(opt.roomShare * 100, 0);
+    return "Нагреватель занимает около " + ru(opt.covered, 2) + " м², или " + percent +
+      "% площади комнаты. Из " + ru(ctx.area, 2) + " м² доступной зоны исключены препятствия и отступы.";
   }
 
   function energyFor(opt, ctx) {
@@ -906,8 +638,8 @@
       electricKwh: electric,
       comfortKwh: comfort,
       seasonalShare: seasonalShare,
-      costMain: tariff ? electric * tariff : null,
-      costComfort: tariff ? comfort * tariff : null
+      costMain: tariff !== null ? electric * tariff : null,
+      costComfort: tariff !== null ? comfort * tariff : null
     };
   }
 
@@ -918,20 +650,19 @@
     opt.steps = stepsFor(opt, ctx.input, opt.geometry, limitC);
     opt.direction = directionText(opt, opt.geometry);
     opt.why = whyText(opt, ctx);
-    opt.thermostat = thermostatText(opt, ctx.input, limitC);
+    opt.thermostat = thermostatText(opt, limitC);
     opt.shopping = shoppingSentence(opt);
-    opt.electric = electricSentence(opt, limitC);
+    opt.electric = electricSentence(opt, ctx.input);
     opt.limitC = limitC;
     opt.energy = energyFor(opt, ctx);
-    opt.tapeM = opt.type === "cable" ? tapeMeters(ctx.zone.rect, opt.geometry.along) : 0;
     if (opt.surfaceLimited) {
       opt.pros = opt.pros.concat(["Запас паспортной мощности даёт быстрый прогрев, а температуру всё равно держит регулятор."]);
     }
     return opt;
   }
 
-  function verdict(useful, loss, air, outdoor, surfaceLimited, goal) {
-    const ratio = loss > 50 ? useful / loss : 1;
+  function verdict(useful, loss, air, outdoor, surfaceLimited, goal, roomShare, zoneShare) {
+    const ratio = loss > 0 ? useful / loss : 1;
     const H = loss / Math.max(1, air - outdoor);
     const tBal = air - useful / Math.max(H, 0.01);
     const missing = Math.max(0, loss - useful);
@@ -952,9 +683,9 @@
     }
     if (goal === "comfort") {
       return {
-        level: "ok",
-        title: "Пол будет тёплым",
-        lead: "Этой мощности достаточно, чтобы поверхность стала комфортной. Радиаторы этот расчёт не отменяет.",
+        level: zoneShare >= 0.6 ? "ok" : "warn",
+        title: zoneShare >= 0.6 ? "Комфортный подогрев" : "Подогрев части свободной зоны",
+        lead: "Нагреватель занимает около " + ru(zoneShare * 100) + "% доступной зоны. Радиаторы остаются основным источником тепла.",
         heatLevel: level,
         heatTitle: ratio >= 1 ? "Если убрать другие отопители" : "Хватит ли отопить комнату только полом",
         heatLine: heatLine,
@@ -962,6 +693,11 @@
         ratio: ratio,
         missing: missing
       };
+    }
+    if (roomShare + 1e-7 < D.MAIN_COVERAGE) {
+      const text = "Кабель занимает около " + ru(roomShare * 100, 0) + "% пола. Для основного отопления в этом расчёте требуется минимум 75%.";
+      return { level: "bad", title: "Недостаточная площадь для основного отопления", lead: text,
+        heatLevel: level, heatTitle: "Тепловой баланс", heatLine: heatLine, tBal: tBal, ratio: ratio, missing: missing };
     }
     const title = ratio >= 1 ? "Мощности хватит отопить помещение" : (ratio >= 0.8 ? "Отопить можно только впритык" : "Одним полом помещение не отопить");
     const lead = ratio >= 1
@@ -1022,16 +758,8 @@
 
   function extraWarnings(input, covering, loss, area) {
     const w = [];
-    if (covering.id === "carpet") w.push({ level: "bad", text: "Ковролин глушит тепло. Толстый лучше убрать. Тонкий всё равно даст меньше тепла в комнату, чем плитка или ламинат." });
-    if (covering.id === "parquet") w.push({ level: "warn", text: "Штучный паркет легко рассыхается. Держите предел 27 °C и не гонитесь за высокой мощностью. Бук и клён для тёплого пола — плохая пара." });
-    if (covering.hardLayer) w.push({ level: "warn", text: "Между плёнкой и мягким покрытием нужен жёсткий лист, иначе каблуки и ножки продавят нагреватель." });
-    if (D.ROOMS[input.roomType].wet && covering.lock) w.push({ level: "warn", text: "Замковое покрытие в ванной боится воды. Плёнку не кладут в зоне, куда попадает душ." });
     if ((input.below === "ground" || input.below === "outdoor" || input.below === "unheated") && input.underlay !== "xps50" && input.underlay !== "xps20") {
       w.push({ level: "warn", text: "Снизу холодный контур, а утеплителя под полом нет. Без XPS 30–50 мм заметная часть электричества уйдёт вниз. Это важнее, чем выбор между двумя матами." });
-    }
-    if (input.voltage === 220) w.push({ level: "warn", text: "Секции в каталоге указаны на 230 В. При 220 В резистивный пол отдаст около 91% паспортных ватт. Автомат оставлен по паспорту, с запасом." });
-    if (input.system === "film" && (covering.id === "tile" || covering.id === "porcelain")) {
-      w.push({ level: "bad", text: "Под плитку плёнку не рекомендуем: клей с ней не работает, шины не любят щёлочь и влагу. Ниже основной ответ всё равно просчитан для плёнки, потому что вы её выбрали. Для работы лучше мат или кабель." });
     }
     if (area < 0.8) w.push({ level: "warn", text: "Зона обогрева очень маленькая. Готовые секции начинаются примерно от 0,5 м², шаг может не попасть в допуск." });
     return w;
@@ -1044,7 +772,7 @@
       best.direction,
       best.type === "cable"
         ? "Шаг " + ru(best.stepCm, 1) + " см."
-        : (best.type === "mat" ? "Шаг на мате " + ru(best.fixedStep, 0) + " см, отдельно его не считают." : "Плёнку режут только по заводской линии."),
+        : (best.fixedStep ? "Шаг на мате " + ru(best.fixedStep, 0) + " см." : "Шаг задан сеткой мата."),
       vrd.lead,
       vrd.heatLine !== vrd.lead ? vrd.heatLine : "",
       "Электрика: " + best.electric + "."
@@ -1056,6 +784,10 @@
     const errors = [];
     if (!(input.length >= 0.8 && input.length <= 40)) errors.push("Длина комнаты нужна от 0,8 до 40 м.");
     if (!(input.width >= 0.8 && input.width <= 40)) errors.push("Ширина комнаты нужна от 0,8 до 40 м.");
+    const thickness = raw && num(raw.tileMm, NaN);
+    if (input.covering === "tile" && raw && raw.tileMm != null && raw.tileMm !== "" && !(thickness >= 1 && thickness <= 40)) {
+      errors.push("Укажите толщину плитки от 1 до 40 мм.");
+    }
     if (!errors.length && !WF.validShape(input.shape)) errors.push("Проверьте контур комнаты. Его границы не должны пересекаться.");
     if (errors.length) return { ok: false, errors: errors, warnings: [], input: input, best: null };
 
@@ -1067,6 +799,11 @@
     }
 
     const covering = D.COVERINGS[input.covering];
+    if (covering.id === "other") {
+      return { ok: true, best: null, input: input, area: area, roomArea: roomArea, warnings: [
+        { level: "warn", text: "В текущем прайсе есть системы для плитки и керамогранита. Для другого покрытия подбор недоступен." }
+      ] };
+    }
     const room = D.ROOMS[input.roomType];
     const loss = heatLoss(input, roomArea);
     const limitC = limitTemp(input, covering, loss);
@@ -1093,22 +830,21 @@
 
     let options = [];
     D.LINES.forEach(function (line) {
-      let opt = null;
-      if (line.kind === "mat") opt = buildMat(line, ctx);
-      else if (line.kind === "cable") opt = buildCable(line, ctx);
-      else opt = buildFilm(line, ctx);
+      if (input.system !== "auto" && input.system !== line.kind) return;
+      const opt = line.kind === "mat" ? buildMat(line, ctx) : buildCable(line, ctx);
       if (!opt) return;
       finishOption(opt, ctx);
-      scoreOption(opt, ctx);
+      opt.score = scoreOption(opt, ctx);
       options.push(opt);
     });
-    options.sort(function (a, b) { return b.score - a.score; });
+    options.sort(function (a, b) { return b.score - a.score || a.quote.product - b.quote.product; });
+    const forced = options.findIndex(function (o) { return o.lineId === input.forceLine; });
+    if (forced > 0) options.unshift(options.splice(forced, 1)[0]);
+    if (forced < 0) input.forceLine = null;
 
     const warnings = extraWarnings(input, covering, loss, area);
     if (input.system === "cable" && !input.allowMultipleCable && !options.some(function (opt) { return opt.type === "cable"; })) {
       warnings.unshift({ level: "warn", text: "Под эти условия не удалось подобрать одну кабельную секцию. Чтобы рассчитать несколько секций, включите их в разделе «Чем греть»." });
-    } else if (input.system !== "auto" && options.length && options[0].type !== input.system) {
-      warnings.unshift({ level: "warn", text: "Выбранный тип под эти вводные не проходит ограничения покрытия или шаг. Показан ближайший рабочий вариант." });
     }
 
     if (!options.length) {
@@ -1118,7 +854,7 @@
         alternatives: [],
         options: [],
         errors: [],
-        warnings: warnings.concat([{ level: "bad", text: "В каталоге нет секции, которая закрывает эту площадь в допустимом шаге и мощности. Разбейте комнату на две зоны или смените покрытие." }]),
+        warnings: warnings.concat([{ level: "bad", text: "В прайсе нет подходящего комплекта для этих размеров, покрытия и настроек. Проверьте план и тип нагревателя." }]),
         input: input,
         roomArea: roomArea,
         area: area,
@@ -1148,7 +884,7 @@
     if (best.coldLead && best.geometry.leadDistance + 1 > best.coldLead) {
       warnings.push({ level: "warn", text: "Проверьте длину холодного конца. По плану до старта самой удалённой секции " + ru(best.geometry.leadDistance, 2) + " м по прямой, плюс подъём до регулятора и обходы." });
     }
-    const vrd = verdict(best.usefulW, loss.watts, loss.air, loss.outdoor, best.surfaceLimited, input.goal);
+    const vrd = verdict(best.usefulW, loss.watts, loss.air, loss.outdoor, best.surfaceLimited, input.goal, best.roomShare, best.covered / area);
     const alternatives = options.slice(1, 4).map(function (alt) {
       return {
         lineId: alt.lineId,
@@ -1168,22 +904,10 @@
         cons: alt.cons.slice(0, 3),
         shopping: shoppingSentence(alt),
         whyNot: whyNot(alt, best, input.goal),
+        quote: alt.quote, roomShare: alt.roomShare,
         needsScreed: alt.needsScreed
       };
     });
-    if (best.brand === "warmehaus") {
-      const gm = options.filter(function (o) { return o.brand === "grandmeyer" && o !== options[0]; })[0];
-      if (gm && alternatives.length && !alternatives.some(function (a) { return a.lineId === gm.lineId; })) {
-        alternatives[alternatives.length - 1] = {
-          lineId: gm.lineId, type: gm.type, brand: gm.brand, brandName: gm.brandName, title: gm.title,
-          blurb: gm.blurb, power: gm.power, specific: gm.specific, stepCm: gm.stepCm || null,
-          fixedStep: gm.fixedStep, pieceCount: gm.pieceCount, usefulW: gm.usefulW, covered: gm.covered,
-          pros: gm.pros.slice(0, 3), cons: gm.cons.slice(0, 3), shopping: shoppingSentence(gm),
-          whyNot: "Лучший вариант Grand Meyer в этом каталоге, если WÄRMEHAUS не берут.",
-          needsScreed: gm.needsScreed
-        };
-      }
-    }
 
     return {
       ok: true,
@@ -1215,6 +939,7 @@
     };
   }
 
+  WF.quoteFor = quoteFor;
   WF.ru = ru;
   WF.freeArea = freeArea;
   WF.surfaceFlux = surfaceFlux;
@@ -1224,5 +949,4 @@
   WF.isRectangle = isRectangle;
   WF.scaleShape = scaleShape;
   WF.polygonArea = polygonArea;
-  WF.pointInPoly = pointInPoly;
 })(typeof window !== "undefined" ? window : globalThis);

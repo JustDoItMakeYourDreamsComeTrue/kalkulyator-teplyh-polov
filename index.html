@@ -3,57 +3,69 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Калькулятор тёплого пола — WÄRMEHAUS и Grand Meyer</title>
-  <meta name="description" content="Подбор электрического тёплого пола WÄRMEHAUS и Grand Meyer: мат, кабель или плёнка, шаг укладки, мощность и хватит ли её отопить комнату.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,560;7..72,650&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css">
+  <title>Калькулятор тёплого пола · План и смета</title>
+  <meta name="description" content="Подберите нагревательный мат или кабель по плану комнаты и получите смету в белорусских рублях.">
+  <meta name="theme-color" content="#14342e">
+  <link rel="stylesheet" href="css/style.css?v=4">
 </head>
 <body>
-  <header class="top">
-    <div>
-      <p class="eyebrow">WÄRMEHAUS и Grand Meyer</p>
-      <h1>Калькулятор тёплого пола</h1>
-      <p class="lede">Введите комнату и покрытие. Калькулятор сам выберет мат, кабель или плёнку, посчитает шаг, контуры и скажет, хватит ли этого тепла.</p>
+  <a class="skip-link" href="#roomSettings">Перейти к настройкам</a>
+  <header class="hero">
+    <div class="top">
+      <div class="hero-copy">
+        <p class="eyebrow">Электрический обогрев пола</p>
+        <h1>Сколько стоит тёплый пол?</h1>
+        <p class="lede">Задайте размеры комнаты и отметьте мебель. Калькулятор подберёт мат или кабель и соберёт смету по вашему плану.</p>
+      </div>
+      <div class="hero-actions">
+        <button class="ghost" id="openCatalog" type="button">Посмотреть прайс</button>
+        <a class="solid" href="#report">К смете ↓</a>
+      </div>
     </div>
-    <div class="examples" id="examples"></div>
   </header>
+  <div class="quickbar">
+    <nav class="jump" aria-label="Разделы калькулятора">
+      <a href="#roomSettings">Комната</a>
+      <a href="#plan">План</a>
+      <a href="#report">Смета</a>
+    </nav>
+    <div class="examples" id="examples" aria-label="Готовые примеры"></div>
+  </div>
 
   <div class="workspace">
-    <form class="sheet" id="form" data-area="obstacles" autocomplete="off">
-      <section class="block">
-        <h2>Комната</h2>
+    <form id="form" class="sheet" data-area="obstacles" autocomplete="off">
+      <section class="block" id="roomSettings">
+        <h2>Размеры и задача</h2>
         <div class="grid-2">
           <label class="field" style="grid-column:1 / -1"><span>Помещение</span><select id="roomType"></select></label>
           <label class="field"><span>Длина, м</span><input id="length" type="number" min="0.8" max="40" step="0.01" inputmode="decimal" required></label>
           <label class="field"><span>Ширина, м</span><input id="width" type="number" min="0.8" max="40" step="0.01" inputmode="decimal" required></label>
         </div>
-        <p class="hint">Размеры проще тянуть за стену на плане. Длина — это горизонталь, ширина — вертикаль. Город здесь не нужен: для пола в квартире важнее покрытие и мебель. Мороз на улице спрятан в уточнениях и влияет только на вопрос, отопит ли пол комнату один.</p>
-        <label class="field wall-gap"><span>Отступ нагревателя от стен, см</span><input id="wallGapCm" type="number" min="0" max="100" value="10" step="1"></label>
+        <p class="hint">На плане длина идёт по горизонтали. Стены и углы можно перетаскивать.</p>
+        <label class="field wall-gap"><span>Отступ от стен, см</span><input id="wallGapCm" type="number" min="5" max="100" value="10" step="1" inputmode="decimal"><small class="hint">Обычно 5–10 см. Для батареи отступ задаётся на плане отдельно.</small></label>
         <div class="field" style="margin-top:12px">
           <span>Задача</span>
           <div class="picks">
             <label class="pick pick-wide"><input type="radio" name="goal" value="comfort" checked><b>Комфортный пол<small>Радиаторы остаются, пол просто тёплый</small></b></label>
-            <label class="pick pick-wide"><input type="radio" name="goal" value="main"><b>Основное отопление<small>Пол должен тянуть комнату сам</small></b></label>
+            <label class="pick pick-wide"><input type="radio" name="goal" value="main"><b>Основное отопление<small>Двужильный кабель, от 75% пола</small></b></label>
           </div>
         </div>
       </section>
 
       <section class="block">
-        <h2>Где греть</h2>
+        <h2>Зона обогрева</h2>
         <div class="picks" id="areaMode">
-          <label class="pick"><input type="radio" name="areaMode" value="obstacles" checked><span>Вычесть мебель</span></label>
-          <label class="pick"><input type="radio" name="areaMode" value="percent"><span>Доля площади</span></label>
+          <label class="pick"><input type="radio" name="areaMode" value="obstacles" checked><span>Вся свободная зона</span></label>
+          <label class="pick"><input type="radio" name="areaMode" value="percent"><span>Ограничить зону</span></label>
         </div>
         <div class="area-percent">
           <label class="field" style="margin-top:12px"><span>Сколько пола греем, %</span>
             <span class="range-row"><input id="percentRange" type="range" min="10" max="100" value="80"><input id="percent" type="number" min="10" max="100" step="1" value="80"></span>
           </label>
-          <p class="hint">Зона ограничена прямоугольником в центре и контуром комнаты. В этом режиме обычная мебель пропускается, вырезы и батареи учитываются.</p>
+          <p class="hint">Зона ограничена прямоугольником в центре комнаты. Мебель, батареи и отступы учитываются в обоих режимах.</p>
         </div>
-        <div class="area-obstacles">
-          <p class="hint">Ванна, шкаф и гарнитур ставятся прямо на плане: перетащите, потяните за угол, правой кнопкой удалите. Диван на ножках и стол сюда не добавляют.</p>
+        <div class="obstacle-list">
+          <p class="hint">Добавьте на плане мебель, которая стоит вплотную к полу. Нажмите на предмет, чтобы задать его размер, угол и отступ.</p>
           <div class="chips" id="obsChips"></div>
         </div>
       </section>
@@ -61,30 +73,28 @@
       <section class="block">
         <h2>Покрытие</h2>
         <div class="picks" id="coverings"></div>
+        <label class="field wall-gap" id="tileField"><span>Толщина плитки, мм</span><input id="tileMm" type="number" min="1" max="40" step="0.1" value="8" inputmode="decimal"></label>
+        <p class="hint" id="coverHint"></p>
       </section>
 
       <section class="block">
-        <h2>Чем греть</h2>
+        <h2>Нагреватель и смета</h2>
         <div class="picks">
           <label class="pick"><input type="radio" name="system" value="auto" checked><span>Подобрать</span></label>
           <label class="pick"><input type="radio" name="system" value="mat"><span>Мат</span></label>
           <label class="pick"><input type="radio" name="system" value="cable"><span>Кабель</span></label>
-          <label class="pick"><input type="radio" name="system" value="film"><span>Плёнка</span></label>
         </div>
-        <p><label><input id="allowMultipleCable" type="checkbox"> Разрешить несколько кабельных секций</label></p>
-        <div class="field" style="margin-top:12px">
-          <span>Какую марку ставить первой</span>
-          <div class="picks">
-            <label class="pick"><input type="radio" name="brand" value="warmehaus" checked><span>Сначала WÄRMEHAUS</span></label>
-            <label class="pick"><input type="radio" name="brand" value="grandmeyer"><span>Сначала Grand Meyer</span></label>
-            <label class="pick"><input type="radio" name="brand" value="either"><span>Как посчитается</span></label>
-          </div>
+        <p class="hint" id="systemHint" hidden>Для основного отопления подбирается двужильный кабель.</p>
+        <label class="check-row" id="multipleField"><input id="allowMultipleCable" type="checkbox"> Разрешить несколько кабельных секций</label>
+        <div class="grid-2 quote-controls">
+          <label class="field"><span>Предпочтительная марка</span><select id="brand"></select></label>
+          <label class="check-row"><input id="includeInstall" type="checkbox" checked> Включить монтаж</label>
         </div>
       </section>
 
       <details class="more">
-        <summary>Уточнения <span>— город и утепление, только для проверки «отопит ли»</span></summary>
-        <p class="hint">Город задаёт мороз на улице. Он не выбирает кабель. Тепло квартиры уже сидит в утеплении стен и в том, что за полом и потолком. Для режима «просто тёплый пол» эти поля почти не двигают ответ.</p>
+        <summary>Уточнения <span>— теплопотери, монтаж и напряжение</span></summary>
+        <p class="hint">Уточните условия помещения, чтобы оценить теплопотери и проверить, хватит ли тёплого пола для отопления.</p>
         <div class="grid-3">
           <label class="field"><span>Город, расчётный мороз</span><select id="cityId"></select></label>
           <label class="field"><span>Высота потолка, м</span><input id="height" type="number" min="2.2" max="6" step="0.05" value="2.7"></label>
@@ -141,11 +151,11 @@
           </label>
           <label class="field"><span>Напряжение</span>
             <select id="voltage">
-              <option value="230">230 В</option>
               <option value="220">220 В</option>
+              <option value="230">230 В</option>
             </select>
           </label>
-          <label class="field"><span>Тариф, ₽ за кВт·ч</span><input id="tariff" type="number" min="0" step="0.1" placeholder="не считать деньги"></label>
+          <label class="field"><span>Тариф, BYN за кВт·ч</span><input id="tariff" type="number" min="0" step="0.1" placeholder="не считать деньги"></label>
           <label class="field"><span>Стена терморегулятора</span>
             <select id="statWall">
               <option value="bottom">Снизу на плане</option>
@@ -154,21 +164,22 @@
               <option value="right">Справа</option>
             </select>
           </label>
-          <label class="field"><span>Ширина плёнки</span>
-            <select id="filmWidth">
-              <option value="0.5">50 см</option>
-              <option value="1">100 см</option>
-            </select>
-          </label>
           <label class="field"><span>Воздух в комнате, °C</span><input id="indoor" type="number" min="10" max="30" step="0.5" placeholder="по типу комнаты"></label>
         </div>
       </details>
     </form>
 
-    <aside class="live" aria-label="План">
+    <aside class="live" id="plan" aria-label="План комнаты">
       <div class="live-card">
-        <h2>План комнаты</h2>
-        <p class="hint">Тяните стены, углы и предметы. Нажмите на стену или угол правой кнопкой, чтобы изменить форму. Shift включает шаг 1 см.</p>
+        <div class="plan-head">
+          <h2>План комнаты</h2>
+          <span class="area-tag" id="areaTag">Площадь —</span>
+        </div>
+        <p class="hint">Перетаскивайте стены и предметы. Shift включает шаг 1 см.</p>
+        <div class="add-tools">
+          <label class="field"><span>Добавить на план</span><select id="furnitureKind"></select></label>
+          <button class="ghost" id="addFurniture" type="button">Добавить</button>
+        </div>
         <details class="plan-tools">
           <summary>Форма комнаты и точки на плане</summary>
           <div class="palette" id="planTools">
@@ -186,7 +197,6 @@
           </div>
           <p id="planAction" class="hint" role="status" hidden></p>
         </details>
-        <div class="palette" id="palette"></div>
         <div id="livePlan"></div>
         <div class="legend">
           <span><i style="background:#c24d24"></i>нагреватель</span>
@@ -200,23 +210,41 @@
           <label>Ширина, м <input id="inspH" class="insp" type="number" min="0.15" max="40" step="0.01"></label>
           <label>Поворот, ° <input id="inspAngle" class="insp" type="number" step="1"></label>
           <label>Отступ, см <input id="inspGap" class="insp" type="number" min="0" max="100" step="1"></label>
-          <button type="button" id="inspDel">Убрать</button>
+          <div class="inspector-actions"><button type="button" id="inspRotate">Повернуть на 90°</button><button type="button" id="inspDel">Убрать</button></div>
         </div>
-        <p class="live-line" id="liveLine">Считаем…</p>
+        <div class="plan-footer">
+          <p class="live-line" id="liveLine" aria-live="polite">Считаем…</p>
+          <a href="#report" class="ghost">Смета ↓</a>
+        </div>
       </div>
     </aside>
   </div>
 
-  <section class="report" id="report" aria-live="polite"></section>
+  <section class="report" id="report" aria-label="Смета и результаты"></section>
+  <dialog id="catalog" class="catalog-dialog" aria-labelledby="catalogTitle">
+    <div class="dialog-head">
+      <div><h2 id="catalogTitle">Прайс нагревателей</h2><p class="hint">Цены в BYN. Выберите марку или найдите позицию по размеру.</p></div>
+      <form method="dialog"><button class="ghost" type="submit" aria-label="Закрыть прайс">Закрыть</button></form>
+    </div>
+    <div class="grid-2 catalog-controls">
+      <label class="field"><span>Поиск</span><input type="search" id="catalogSearch" placeholder="Например, THM200 или 1,5"></label>
+      <label class="field"><span>Марка</span><select id="catalogBrand"></select></label>
+    </div>
+    <p class="hint" id="catalogCount" role="status"></p>
+    <div class="table-scroll" id="catalogRows"></div>
+  </dialog>
+  <p id="toast" class="toast" role="status" hidden></p>
   <button class="dock" id="dock" type="button" hidden>Смотреть ответ</button>
   <div id="menu" class="menu" hidden></div>
 
-  <script src="js/data.js"></script>
-  <script src="js/geometry.js"></script>
+  <script src="js/price-list.js?v=4"></script>
+  <script src="js/data.js?v=4"></script>
+  <script src="js/geometry.js?v=4"></script>
   <script src="js/route.js"></script>
-  <script src="js/calc.js?v=3"></script>
-  <script src="js/layout.js"></script>
+  <script src="js/mat-layout.js?v=4"></script>
+  <script src="js/calc.js?v=4"></script>
+  <script src="js/layout.js?v=4"></script>
   <script src="js/edit.js"></script>
-  <script src="js/ui.js?v=3"></script>
+  <script src="js/ui.js?v=4"></script>
 </body>
 </html>
