@@ -140,7 +140,11 @@ details.more summary span { color: var(--muted); font-weight: 500; }
 .plan-svg [data-edge][data-axis="free"] { cursor: move; }
 .plan-svg [data-obs] { cursor: move; }
 .plan-svg [data-resize] { cursor: nwse-resize; }
-.plan-svg [data-wall] { cursor: pointer; }
+.plan-svg [data-marker] { cursor: grab; }
+.wall-gap { max-width: 16rem; margin-top: 12px; }
+.plan-tools { margin: 10px 0; }
+.plan-tools summary { cursor: pointer; font-weight: 700; }
+.plan-tools .palette button[aria-pressed="true"] { border-color: var(--accent); background: #fff1ea; color: var(--accent-ink); }
 .palette { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
 .palette button, .chip, .inspector button {
   border: 1px solid #d9c7b2;
@@ -162,6 +166,8 @@ details.more summary span { color: var(--muted); font-weight: 500; }
   border-radius: 14px;
   box-shadow: var(--shadow);
   padding: 6px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
 }
 .menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 10px; padding: 0.45rem 0.6rem; }
 .menu button:hover { background: #fff1ea; }
@@ -234,8 +240,9 @@ th { color: var(--muted); font-size: 0.78rem; font-weight: 700; }
 }
 [hidden] { display: none !important; }
 
-@media (max-width: 960px) {
+@media (max-width: 1040px) {
   .workspace { display: flex; flex-direction: column; }
+  .live, .sheet { width: 100%; }
   .live { order: -1; position: static; }
   .examples { justify-content: flex-start; margin-top: 14px; }
   .dock { display: block; }

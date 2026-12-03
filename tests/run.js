@@ -7,7 +7,10 @@ const sandbox = { console: console };
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(root, "js/data.js"), "utf8"), sandbox, { filename: "data.js" });
+vm.runInContext(fs.readFileSync(path.join(root, "js/geometry.js"), "utf8"), sandbox, { filename: "geometry.js" });
+vm.runInContext(fs.readFileSync(path.join(root, "js/route.js"), "utf8"), sandbox, { filename: "route.js" });
 vm.runInContext(fs.readFileSync(path.join(root, "js/calc.js"), "utf8"), sandbox, { filename: "calc.js" });
+vm.runInContext(fs.readFileSync(path.join(root, "js/layout.js"), "utf8"), sandbox, { filename: "layout.js" });
 const WF = sandbox.WF;
 
 let failed = 0;
@@ -45,7 +48,8 @@ const bath = WF.calculate(WF.EXAMPLES.bath);
 assert(bath.ok, "пример ванной считается: " + (bath.errors || []).join("; "));
 assert(bath.best && bath.best.type === "mat", "в ванной под плитку выбирается мат, а не " + (bath.best && bath.best.type));
 assert(bath.best.brand === "warmehaus", "по умолчанию приоритет WÄRMEHAUS");
-assert(approx(bath.best.power, 640, 1), "мат 4 м² × 160 Вт = 640 Вт, получилось " + bath.best.power);
+assert(approx(bath.best.power, bath.best.covered * 160, 1), "мощность мата соответствует площади уложенных полос");
+assert(bath.best.covered < 4, "мат прежней площади не помещается с новыми отступами");
 assert(approx(bath.best.specific, 160, 1), "удельная 160");
 assert(bath.best.fixedStep === 7, "шаг мата 7 см");
 assert(bath.answer && bath.answer.length > 80, "есть связный ответ");
@@ -74,8 +78,8 @@ const cableCase = WF.calculate({
 });
 const thc = cableCase.options.filter(function (o) { return o.lineId === "gm-thc20"; })[0];
 assert(thc, "для 8,75 м² есть секция THC20");
-assert(approx(thc.stepCm, 12.5, 0.15), "шаг THC20-70 на 8,75 м² равен 12,5 см, получилось " + (thc && thc.stepCm));
-assert(approx(thc.power, 1400, 1), "мощность секции 1400 Вт, получилось " + (thc && thc.power));
+assert(thc.stepCm >= 7.5 && thc.stepCm <= 17.5, "шаг THC20 попадает в допуск");
+assert(thc.covered < cableCase.roomArea && approx(thc.covered * thc.specific, thc.power, 1), "THC20 рассчитан по площади маршрута с отступами");
 
 const forced = WF.calculate({
   roomType: "bath", length: 2.5, width: 2.2, covering: "tile", system: "film",
@@ -142,6 +146,81 @@ let inNotch = false;
   path.forEach(function (pt) { if (pt.x > 2.12 && pt.y > 1.62) inNotch = true; });
 });
 assert(!inNotch, "кабель не заходит в вырезанный угол");
+
+function checkRoute(result, label) {
+  assert(result.best && result.best.type === "cable", label + ": подобран кабель");
+  if (!result.best || result.best.type !== "cable") return;
+  const paths = result.best.geometry.paths;
+  const zone = WF.makeZone(result.input);
+  assert(paths.length === result.best.products.length, label + ": одна непрерывная линия на секцию");
+  assert((WF.draw(result).match(/<path class="heat" d="M/g) || []).length === paths.length, label + ": один SVG-маршрут на секцию");
+  paths.forEach(function (route, index) {
+    let length = 0;
+    let clear = true;
+    let smooth = true;
+    for (let i = 1; i < route.length; i++) {
+      const a = route[i - 1];
+      const b = route[i];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const d = Math.hypot(dx, dy);
+      length += d;
+      if (i >= 2) {
+        const p = route[i - 2];
+        const dot = (a.x - p.x) * dx + (a.y - p.y) * dy;
+        if (dot / (Math.hypot(a.x - p.x, a.y - p.y) * d) < Math.cos(Math.PI / 8)) smooth = false;
+      }
+      for (let j = 0; j <= Math.max(1, Math.ceil(d / 0.025)); j++) {
+        const t = j / Math.max(1, Math.ceil(d / 0.025));
+        if (!zone.contains({ x: a.x + dx * t, y: a.y + dy * t })) clear = false;
+      }
+    }
+    assert(approx(length, result.best.products[index].length, 0.001), label + ": длина секции целиком на схеме");
+    assert(clear, label + ": кабель соблюдает границы и отступы");
+    assert(smooth, label + ": развороты без резких углов");
+  });
+}
+
+checkRoute(cableDraw, "шкаф");
+checkRoute(kitchen, "кухня");
+checkRoute(custom, "вырезанный угол");
+const multi = WF.calculate({ length: 6, width: 5, system: "cable", goal: "main", covering: "tile", screed: "yes", brand: "either" });
+checkRoute(multi, "несколько кабельных секций");
+assert(multi.best.pieceCount > 1, "большая комната требует нескольких секций");
+
+const editing = {
+  length: 4.5, width: 3.5, covering: "tile", system: "cable", screed: "yes",
+  obstacles: [
+    { name: "Шкаф", x: 0.7, y: 0.6, w: 1.1, h: 0.5, angle: 38, gapCm: 16 },
+    { name: "Батарея", x: 2.8, y: 3.25, w: 1, h: 0.2, kind: "radiator" },
+    { name: "Вырез", x: 3.3, y: 1.6, w: 0.7, h: 0.7, kind: "circle", gapCm: 5 }
+  ]
+};
+const original = WF.calculate(editing);
+assert(original.input.wallGap === 0.1 && original.input.obstacles[1].gap === 0.2, "стена 10 см, батарея 20 см");
+assert(WF.normalize({ obstacles: [{ x: 0, y: 0, w: 1, h: 1 }] }).obstacles[0].gap === 0.1, "мебель 10 см");
+assert(approx(original.roomArea, 4.5 * 3.5 - Math.PI * 0.35 ** 2, 0.015), "круглый вырез уменьшает площадь пола");
+checkRoute(original, "поворот шкафа, батарея и круглый вырез");
+const largerGap = WF.calculate(Object.assign({}, editing, { wallGapCm: 25 }));
+assert(largerGap.area < original.area - 1, "изменение отступа обновляет расчёт площади");
+const rotated = WF.calculate(Object.assign({}, editing, { obstacles: editing.obstacles.map(function (o, i) {
+  return i === 0 ? Object.assign({}, o, { x: 0.02, angle: 0 }) : o;
+}) }));
+assert(Math.abs(rotated.area - original.area) > 0.03, "поворот и положение меняют доступную площадь у стены");
+
+const moved = WF.calculate(Object.assign({}, editing, { thermostat: { x: 4.4, y: 2.6 }, start: { x: 3.9, y: 2.6 }, sensor: { x: 2.9, y: 2.3 } }));
+checkRoute(moved, "после переноса точек");
+assert(approx(moved.best.geometry.thermostat.x, 4.5, 0.01), "терморегулятор привязан к выбранной стене");
+assert(Math.hypot(moved.best.geometry.start.x - 3.9, moved.best.geometry.start.y - 2.6) < 0.35, "старт перенесён к запрошенной точке");
+assert(moved.best.geometry.sensor && Math.hypot(moved.best.geometry.sensor.x - 2.9, moved.best.geometry.sensor.y - 2.3) < 0.25, "датчик перенесён между соседними витками");
+assert(!approx(moved.best.geometry.leadDistance, original.best.geometry.leadDistance, 0.05), "перенос пересчитывает расстояние до старта");
+
+const round = WF.calculate({
+  length: 4, width: 4, shape: WF.ellipse(2, 2, 2, 2, 0, 2 * Math.PI, 48),
+  system: "cable", covering: "tile", screed: "yes", areaMode: "percent", percent: 90
+});
+assert(approx(round.roomArea, Math.PI * 4, 0.05), "круглая комната сохраняет все точки контура");
+checkRoute(round, "круглая комната и доля площади");
 
 console.log("--- ванная ---");
 console.log(bath.best.title, bath.best.power + " Вт", "полезно " + Math.round(bath.best.usefulW), "потери " + Math.round(bath.loss.watts));

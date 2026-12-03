@@ -30,6 +30,7 @@
           <label class="field"><span>Ширина, м</span><input id="width" type="number" min="0.8" max="40" step="0.01" inputmode="decimal" required></label>
         </div>
         <p class="hint">Размеры проще тянуть за стену на плане. Длина — это горизонталь, ширина — вертикаль. Город здесь не нужен: для пола в квартире важнее покрытие и мебель. Мороз на улице спрятан в уточнениях и влияет только на вопрос, отопит ли пол комнату один.</p>
+        <label class="field wall-gap"><span>Отступ нагревателя от стен, см</span><input id="wallGapCm" type="number" min="0" max="100" value="10" step="1"></label>
         <div class="field" style="margin-top:12px">
           <span>Задача</span>
           <div class="picks">
@@ -47,9 +48,9 @@
         </div>
         <div class="area-percent">
           <label class="field" style="margin-top:12px"><span>Сколько пола греем, %</span>
-            <span class="range-row"><input id="percentRange" type="range" min="40" max="100" value="80"><input id="percent" type="number" min="10" max="100" step="1" value="80"></span>
+            <span class="range-row"><input id="percentRange" type="range" min="10" max="100" value="80"><input id="percent" type="number" min="10" max="100" step="1" value="80"></span>
           </label>
-          <p class="hint">Зона рисуется прямоугольником в центре комнаты. Под шкафы и ванну так лучше не считать: для них есть мебель на плане.</p>
+          <p class="hint">Зона ограничена прямоугольником в центре и контуром комнаты. В этом режиме обычная мебель пропускается, вырезы и батареи учитываются.</p>
         </div>
         <div class="area-obstacles">
           <p class="hint">Ванна, шкаф и гарнитур ставятся прямо на плане: перетащите, потяните за угол, правой кнопкой удалите. Диван на ножках и стол сюда не добавляют.</p>
@@ -166,19 +167,38 @@
     <aside class="live" aria-label="План">
       <div class="live-card">
         <h2>План комнаты</h2>
-        <p class="hint">Тяните стену или угол. Правая кнопка: добавить угол, вырезать угол, поставить мебель. Клик по краю стены переносит регулятор. Шифт — шаг 1 см.</p>
+        <p class="hint">Тяните стены, углы и предметы. Нажмите на стену или угол правой кнопкой, чтобы изменить форму. Shift включает шаг 1 см.</p>
+        <details class="plan-tools">
+          <summary>Форма комнаты и точки на плане</summary>
+          <div class="palette" id="planTools">
+            <button type="button" data-shape="rect">Прямоугольник</button>
+            <button type="button" data-shape="circle">Круг / овал</button>
+            <button type="button" data-mode="vertex" aria-pressed="false">Добавить точку</button>
+            <button type="button" data-mode="removeVertex" aria-pressed="false">Убрать точку</button>
+            <button type="button" data-mode="notch" aria-pressed="false">Вырезать угол</button>
+            <button type="button" data-mode="arcIn" aria-pressed="false">Полукруглый вырез стены</button>
+            <button type="button" data-mode="arcOut" aria-pressed="false">Полукруглый выступ</button>
+            <button type="button" data-mode="thermostat" aria-pressed="false">Поставить регулятор</button>
+            <button type="button" data-mode="start" aria-pressed="false">Поставить старт</button>
+            <button type="button" data-mode="sensor" aria-pressed="false">Поставить датчик</button>
+            <button type="button" data-reset-points>Сбросить точки</button>
+          </div>
+          <p id="planAction" class="hint" role="status" hidden></p>
+        </details>
         <div class="palette" id="palette"></div>
         <div id="livePlan"></div>
         <div class="legend">
           <span><i style="background:#c24d24"></i>нагреватель</span>
-          <span><i style="background:#d9cbb8"></i>мебель без ножек</span>
+          <span><i style="background:#d9cbb8"></i>предметы и отступы</span>
           <span><i style="background:#241c14"></i>старт и регулятор</span>
-          <span><i style="background:#1f6a8a"></i>датчик у регулятора</span>
+          <span><i style="background:#1f6a8a"></i>датчик пола</span>
         </div>
         <div id="inspector" class="inspector" hidden>
           <p id="inspName"></p>
-          <label>Длина, м <input id="inspW" class="insp" type="number" min="0.3" step="0.01"></label>
-          <label>Ширина, м <input id="inspH" class="insp" type="number" min="0.3" step="0.01"></label>
+          <label>Длина, м <input id="inspW" class="insp" type="number" min="0.15" max="40" step="0.01"></label>
+          <label>Ширина, м <input id="inspH" class="insp" type="number" min="0.15" max="40" step="0.01"></label>
+          <label>Поворот, ° <input id="inspAngle" class="insp" type="number" step="1"></label>
+          <label>Отступ, см <input id="inspGap" class="insp" type="number" min="0" max="100" step="1"></label>
           <button type="button" id="inspDel">Убрать</button>
         </div>
         <p class="live-line" id="liveLine">Считаем…</p>
@@ -191,6 +211,8 @@
   <div id="menu" class="menu" hidden></div>
 
   <script src="js/data.js"></script>
+  <script src="js/geometry.js"></script>
+  <script src="js/route.js"></script>
   <script src="js/calc.js"></script>
   <script src="js/layout.js"></script>
   <script src="js/edit.js"></script>

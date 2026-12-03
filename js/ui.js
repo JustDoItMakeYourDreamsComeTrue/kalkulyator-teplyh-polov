@@ -7,6 +7,12 @@
   let items = [];
   let selection = null;
   let silent = false;
+  let points = { thermostat: null, start: null, sensor: null };
+  let mode = null;
+  let latest = null;
+  let frame = 0;
+  const el = function (id) { return document.getElementById(id); };
+  const mapPoint = function (p, dx, dy) { return { x: p.x + dx, y: p.y + dy }; };
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -50,7 +56,11 @@
       goal: radio("goal"),
       areaMode: radio("areaMode"),
       percent: document.getElementById("percent").value,
-      obstacles: items.map(function (o) { return { name: o.name, x: o.x, y: o.y, w: o.w, h: o.h }; }),
+      obstacles: items.map(function (o) { return Object.assign({}, o); }),
+      wallGapCm: el("wallGapCm").value,
+      thermostat: points.thermostat,
+      sensor: points.sensor,
+      start: points.start,
       shape: currentShape(),
       covering: radio("covering"),
       system: radio("system"),
@@ -98,6 +108,8 @@
     const h = document.getElementById("inspH");
     if (document.activeElement !== w) w.value = obs.w;
     if (document.activeElement !== h) h.value = obs.h;
+    if (document.activeElement !== el("inspAngle")) el("inspAngle").value = obs.angle || 0;
+    if (document.activeElement !== el("inspGap")) el("inspGap").value = obs.gapCm ?? (obs.kind === "radiator" ? 20 : 10);
   }
 
   function round2(v) {
@@ -116,9 +128,10 @@
       maxX = Math.max(maxX, p.x);
       maxY = Math.max(maxY, p.y);
     });
-    shape = shape.map(function (p) { return { x: round2(p.x - minX), y: round2(p.y - minY) }; });
-    items = items.map(function (o) {
-      return { name: o.name, x: round2(o.x - minX), y: round2(o.y - minY), w: o.w, h: o.h };
+    shape = shape.map(function (p) { return mapPoint(p, -minX, -minY); });
+    items = items.map(function (o) { return Object.assign({}, o, mapPoint(o, -minX, -minY)); });
+    Object.keys(points).forEach(function (key) {
+      if (points[key]) points[key] = mapPoint(points[key], -minX, -minY);
     });
     silent = true;
     document.getElementById("length").value = Math.max(0.8, round2(maxX - minX)).toFixed(2);
@@ -129,7 +142,7 @@
   function applySizeFromInputs() {
     const L = Number(document.getElementById("length").value);
     const W = Number(document.getElementById("width").value);
-    if (!(L >= 0.8) || !(W >= 0.8)) return;
+    if (!(L >= 0.8 && L <= 40) || !(W >= 0.8 && W <= 40)) return;
     const prev = currentShape();
     let maxX = 0;
     let maxY = 0;
@@ -138,12 +151,16 @@
       maxY = Math.max(maxY, p.y);
     });
     shape = WF.isRectangle(prev, maxX, maxY) ? WF.rectShape(L, W) : WF.scaleShape(prev, L, W);
+    if (maxX > 0 && maxY > 0) Object.keys(points).forEach(function (key) {
+      const p = points[key];
+      if (p) points[key] = { x: p.x * L / maxX, y: p.y * W / maxY };
+    });
   }
 
   function writeForm(data) {
     document.getElementById("roomType").value = data.roomType || "living";
     document.getElementById("cityId").value = data.cityId || "moscow";
-    document.getElementById("outdoor").value = data.outdoor || "";
+    document.getElementById("outdoor").value = data.outdoor ?? "";
     document.getElementById("length").value = data.length;
     document.getElementById("width").value = data.width;
     document.getElementById("height").value = data.height || 2.7;
@@ -159,15 +176,18 @@
     document.getElementById("exposure").value = data.exposure || "one";
     document.getElementById("insulation").value = data.insulation || "unknown";
     document.getElementById("underlay").value = data.underlay || "unknown";
-    document.getElementById("windows").value = data.windows || "";
+    document.getElementById("windows").value = data.windows ?? "";
     document.getElementById("screed").value = data.screed || "unknown";
     document.getElementById("voltage").value = String(data.voltage || 230);
-    document.getElementById("tariff").value = data.tariff || "";
+    document.getElementById("tariff").value = data.tariff ?? "";
     document.getElementById("statWall").value = data.statWall || "bottom";
     document.getElementById("filmWidth").value = String(data.filmWidth || 0.5);
     document.getElementById("indoor").value = data.indoor || "";
+    el("wallGapCm").value = data.wallGapCm ?? 10;
+    Object.keys(points).forEach(function (key) { points[key] = data[key] || null; });
     items = (data.obstacles || []).map(function (o) {
-      return { name: o.name || "Предмет", x: Number(o.x) || 0, y: Number(o.y) || 0, w: Number(o.w) || 0.6, h: Number(o.h) || 0.6 };
+      return Object.assign({}, o, { name: o.name || "Предмет", x: Number(o.x) || 0, y: Number(o.y) || 0,
+        w: Number(o.w) || 0.6, h: Number(o.h) || 0.6, angle: Number(o.angle) || 0 });
     });
     shape = data.shape && data.shape.length >= 3 ? data.shape.map(function (p) { return { x: Number(p.x), y: Number(p.y) }; }) : null;
     selection = null;
@@ -241,10 +261,15 @@
       metric("Придёт в комнату", ru(b.usefulW, 0) + " Вт", "после предела покрытия и потерь вниз") +
       metric("Теплопотери", ru(result.loss.watts, 0) + " Вт", "при " + ru(result.loss.outdoor, 0) + " °C на улице") +
       metric(stepLabel, stepMetric, b.pieceCount > 1 ? ru(b.pieceCount, 0) + " контура" : "один контур") +
-      metric("Ток", ru(b.power / 230, 1) + " А", "автомат C" + b.feeder.breaker + ", медь " + ru(b.feeder.mm2, 1) + " мм²") +
+      metric("Суммарный ток при 230 В", ru(b.power / 230, 1) + " А", b.circuits.length === 1 ?
+        "автомат C" + b.feeder.breaker + ", медь " + ru(b.feeder.mm2, 1) + " мм²" :
+        "линий питания: " + b.circuits.length) +
       "</div>" +
       '<div id="reportPlan">' + WF.draw(result) + "</div>" +
       '<p class="note">' + esc(b.direction) + "</p>" +
+      (b.geometry.start ? '<p class="note">От регулятора до ' + (b.pieceCount > 1 && b.type === "cable" ? "самого удалённого старта" : "старта") +
+        " по прямой " + ru(b.geometry.leadDistance, 2) + " м" +
+        (b.geometry.sensorDistance === null ? "" : ", до датчика " + ru(b.geometry.sensorDistance, 2) + " м") + " по плану.</p>" : "") +
       "<h2>Что купить</h2>" + piecesTable(b) +
       (b.tapeM ? "<p>Монтажной ленты около " + ru(b.tapeM, 0) + " м: полосы через каждые 0,5 м поперёк витков.</p>" : "") +
       "<p>" + esc(b.thermostat) + "</p>" +
@@ -304,13 +329,29 @@
     return lines.join("\n");
   }
 
-  function render(planOnly) {
+  function paintPlan(result) {
+    el("livePlan").innerHTML = WF.draw(result, { interactive: true, selection: selection });
+    syncInspector();
+    renderChips();
+  }
+
+  function previewPlan() {
+    if (frame) return;
+    frame = requestAnimationFrame(function () {
+      frame = 0;
+      paintPlan({ input: WF.normalize(readForm()) });
+    });
+  }
+
+  function render() {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    window.clearTimeout(timer);
     const input = readForm();
     document.getElementById("form").dataset.area = input.areaMode || "obstacles";
     const result = WF.calculate(input);
-    document.getElementById("livePlan").innerHTML = WF.draw(result, { interactive: true, selection: selection });
-    syncInspector();
-    renderChips();
+    latest = result;
+    paintPlan(result);
     const line = document.getElementById("liveLine");
     const dock = document.getElementById("dock");
     if (!result.ok) {
@@ -323,10 +364,6 @@
       line.textContent = result.best.title + " · " + WF.ru(result.best.power, 0) + " Вт";
       dock.hidden = false;
       dock.textContent = result.best.title + " · " + WF.ru(result.best.power, 0) + " Вт · смотреть ответ";
-    }
-    if (planOnly === true) {
-      try { localStorage.setItem(KEY, JSON.stringify(readForm())); } catch (e) { /* частный режим */ }
-      return;
     }
     document.getElementById("report").innerHTML = reportHtml(result);
     const printBtn = document.getElementById("printBtn");
@@ -370,13 +407,13 @@
     useObstacles();
     const L = Number(document.getElementById("length").value) || 1;
     const W = Number(document.getElementById("width").value) || 1;
-    const w = Math.min(item.w, Math.max(0.3, L - 0.2));
-    const h = Math.min(item.h, Math.max(0.3, W - 0.2));
+    const w = Math.min(item.w, Math.max(0.15, L - 0.2));
+    const h = Math.min(item.h, Math.max(0.15, W - 0.2));
     let x = item.x;
     let y = item.y;
     if (x + w > L) x = Math.max(0.05, L - w - 0.05);
     if (y + h > W) y = Math.max(0.05, W - h - 0.05);
-    items.push({ name: item.name, x: round2(x), y: round2(y), w: w, h: h });
+    items.push(Object.assign({}, item, { x: round2(x), y: round2(y), w: w, h: h }));
     selection = { kind: "obs", index: items.length - 1 };
     forceLine = null;
     render();
@@ -392,15 +429,36 @@
   function onInspector() {
     if (!selection || selection.kind !== "obs" || !items[selection.index]) return;
     const obs = items[selection.index];
-    const w = Number(document.getElementById("inspW").value);
-    const h = Number(document.getElementById("inspH").value);
-    if (w >= 0.3) obs.w = w;
-    if (h >= 0.3) obs.h = h;
-    forceLine = null;
-    render(true);
+    const fields = { inspW: "w", inspH: "h", inspAngle: "angle", inspGap: "gapCm" };
+    Object.entries(fields).forEach(function ([id, key]) {
+      const input = el(id);
+      if (input.value === "" || !input.validity.valid) return;
+      const value = Number(input.value);
+      if (key === "w") obs.x += (obs.w - value) / 2;
+      if (key === "h") obs.y += (obs.h - value) / 2;
+      obs[key] = value;
+    });
+    schedule(true);
+  }
+
+  function setMode(next) {
+    mode = next;
+    const prompts = { vertex: "Выберите место на стене.", removeVertex: "Выберите точку, которую нужно убрать.", notch: "Выберите угол для выреза.",
+      arcIn: "Выберите стену для полукруглого выреза.", arcOut: "Выберите стену для полукруглого выступа.",
+      thermostat: "Выберите место на границе комнаты.", start: "Выберите желаемый старт нагревателя.", sensor: "Выберите место датчика в зоне нагрева." };
+    el("planTools").querySelectorAll("[data-mode]").forEach(function (button) {
+      button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+    });
+    el("planAction").hidden = !mode;
+    el("planAction").textContent = prompts[mode] || "";
   }
 
   function setShape(next) {
+    if (!WF.validShape(next)) {
+      el("planAction").hidden = false;
+      el("planAction").textContent = "Контур пересекается или выходит за допустимые размеры. Выберите другой участок стены.";
+      return;
+    }
     shape = next;
     normalizeOrigin();
     forceLine = null;
@@ -413,35 +471,36 @@
     },
     select: function (sel) {
       selection = sel;
-      render(true);
+      if (latest) paintPlan(latest);
     },
-    previewShape: function (pts) {
-      shape = pts;
-      let maxX = 0.8;
-      let maxY = 0.8;
-      pts.forEach(function (p) {
-        maxX = Math.max(maxX, p.x);
-        maxY = Math.max(maxY, p.y);
-      });
-      silent = true;
-      document.getElementById("length").value = round2(Math.max(0.8, maxX)).toFixed(2);
-      document.getElementById("width").value = round2(Math.max(0.8, maxY)).toFixed(2);
-      silent = false;
-      render(true);
-    },
-    previewItems: function (list) {
-      items = list;
-      render(true);
+    previewShape: function (pts) { shape = pts; previewPlan(); },
+    previewItems: function (list) { items = list; previewPlan(); },
+    previewPoint: function (key, p) {
+      points[key] = key === "thermostat" ? WF.nearestEdge(p, currentShape()).point : p;
+      previewPlan();
     },
     commit: function () {
       normalizeOrigin();
       forceLine = null;
       render();
     },
-    setWall: function (wall) {
-      document.getElementById("statWall").value = wall;
-      forceLine = null;
-      render();
+    place: function (p, target) {
+      if (!mode) return false;
+      const action = mode;
+      setMode(null);
+      if (["vertex", "arcIn", "arcOut"].includes(action)) {
+        const edge = WF.nearestEdge(p, currentShape());
+        if (action === "vertex") planApi.insertVertex(edge.index, p);
+        else planApi.arc(edge.index, action === "arcIn");
+      } else if (action === "removeVertex" || action === "notch") {
+        const vertex = target.closest("[data-vertex]");
+        if (vertex) planApi[action](Number(vertex.dataset.vertex));
+        else setMode(action);
+      } else {
+        planApi.previewPoint(action, p);
+        planApi.commit();
+      }
+      return true;
     },
     addItem: function (item) { addFurniture(item); },
     removeItem: removeItem,
@@ -454,7 +513,7 @@
     },
     insertVertex: function (edge, point) {
       const pts = currentShape();
-      if (!point || pts.length >= 16) return;
+      if (!point || pts.length >= 128) return;
       const a = pts[edge];
       const b = pts[(edge + 1) % pts.length];
       const dx = b.x - a.x;
@@ -466,10 +525,25 @@
       selection = { kind: "vertex", index: edge + 1 };
       setShape(pts);
     },
+    arc: function (index, inward) {
+      const pts = currentShape();
+      const a = pts[index];
+      const b = pts[(index + 1) % pts.length];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const length = Math.hypot(dx, dy);
+      if (length < 0.24 || pts.length > 109) return;
+      const radius = length * 0.25;
+      const sweep = (inward ? -1 : 1) * Math.sign(WF.polygonArea(pts)) * Math.PI;
+      const arc = WF.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, radius, radius, Math.atan2(-dy, -dx), sweep, 19);
+      pts.splice(index + 1, 0, ...arc);
+      selection = null;
+      setShape(pts);
+    },
     notch: function (index) {
       const pts = currentShape();
       const n = pts.length;
-      if (n < 3 || n > 14) return;
+      if (n < 3 || n > 126) return;
       const c = pts[index];
       const p = pts[(index - 1 + n) % n];
       const nx = pts[(index + 1) % n];
@@ -531,17 +605,38 @@
       const btn = event.target.closest("[data-chip]");
       if (!btn) return;
       selection = { kind: "obs", index: Number(btn.getAttribute("data-chip")) };
-      render(true);
+      if (latest) paintPlan(latest);
     });
     document.getElementById("palette").addEventListener("click", function (event) {
       const btn = event.target.closest("[data-palette]");
       if (!btn) return;
       const preset = WF.FURNITURE[Number(btn.getAttribute("data-palette"))];
       if (!preset) return;
-      addFurniture({ name: preset.name, w: preset.w, h: preset.h, x: 0.2 + (items.length % 3) * 0.15, y: 0.2 });
+      addFurniture(Object.assign({}, preset, { x: 0.2 + (items.length % 3) * 0.15, y: 0.2 }));
     });
-    document.getElementById("inspW").addEventListener("input", onInspector);
-    document.getElementById("inspH").addEventListener("input", onInspector);
+    ["inspW", "inspH", "inspAngle", "inspGap"].forEach(function (id) {
+      el(id).addEventListener("input", onInspector);
+    });
+    el("planTools").addEventListener("click", function (ev) {
+      const button = ev.target.closest("button");
+      if (!button) return;
+      if (button.dataset.mode) {
+        setMode(mode === button.dataset.mode ? null : button.dataset.mode);
+        return;
+      }
+      setMode(null);
+      if (button.hasAttribute("data-reset-points")) {
+        points = { thermostat: null, start: null, sensor: null };
+        render();
+      } else if (button.dataset.shape) {
+        const L = Number(el("length").value);
+        const W = Number(el("width").value);
+        selection = null;
+        setShape(button.dataset.shape === "circle" ? WF.ellipse(L / 2, W / 2, L / 2, W / 2, 0, 2 * Math.PI, 48) : WF.rectShape(L, W));
+      }
+    });
+    el("statWall").addEventListener("change", function () { points.thermostat = null; });
+    document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") setMode(null); });
     document.getElementById("inspDel").addEventListener("click", function () {
       if (selection && selection.kind === "obs") removeItem(selection.index);
     });
@@ -549,6 +644,7 @@
       const id = event.target.getAttribute("data-example");
       if (!id || !WF.EXAMPLES[id]) return;
       forceLine = null;
+      setMode(null);
       writeForm(WF.EXAMPLES[id]);
       render();
       document.getElementById("report").scrollIntoView({ behavior: "smooth", block: "start" });

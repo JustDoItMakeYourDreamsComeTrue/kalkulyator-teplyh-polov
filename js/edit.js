@@ -8,65 +8,13 @@
 
   function cloneItems(list) {
     return (list || []).map(function (o) {
-      return { name: o.name, x: o.x, y: o.y, w: o.w, h: o.h };
+      return Object.assign({}, o);
     });
   }
 
   function snap(v, fine) {
     const g = fine ? 0.01 : 0.05;
     return Math.round(v / g) * g;
-  }
-
-  function areaOf(pts) {
-    let s = 0;
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % pts.length];
-      s += a.x * b.y - b.x * a.y;
-    }
-    return Math.abs(s) / 2;
-  }
-
-  function segmentsCross(a, b, c, d) {
-    function cross(p, q, r) {
-      return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-    }
-    const c1 = cross(a, b, c);
-    const c2 = cross(a, b, d);
-    const c3 = cross(c, d, a);
-    const c4 = cross(c, d, b);
-    if (c1 === 0 || c2 === 0 || c3 === 0 || c4 === 0) return false;
-    return (c1 > 0) !== (c2 > 0) && (c3 > 0) !== (c4 > 0);
-  }
-
-  function selfCross(pts) {
-    const n = pts.length;
-    for (let i = 0; i < n; i++) {
-      for (let j = i + 1; j < n; j++) {
-        const adjacent = Math.abs(i - j) <= 1 || (i === 0 && j === n - 1);
-        if (adjacent) continue;
-        if (segmentsCross(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n])) return true;
-      }
-    }
-    return false;
-  }
-
-  function minEdge(pts) {
-    let m = Infinity;
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % pts.length];
-      m = Math.min(m, Math.hypot(a.x - b.x, a.y - b.y));
-    }
-    return m;
-  }
-
-  function shapeOk(pts) {
-    if (!pts || pts.length < 3) return false;
-    if (areaOf(pts) < 0.7) return false;
-    if (minEdge(pts) < 0.35) return false;
-    if (selfCross(pts)) return false;
-    return true;
   }
 
   function bindPlan(api) {
@@ -79,21 +27,16 @@
       return host.querySelector("svg");
     }
 
-    function toMeter(ev) {
-      const el = svgEl();
-      if (!el || !el.getScreenCTM) return null;
-      const pt = el.createSVGPoint();
-      pt.x = ev.clientX;
-      pt.y = ev.clientY;
-      const ctm = el.getScreenCTM();
+    function meterTransform() {
+      const svg = svgEl();
+      const ctm = svg && svg.getScreenCTM();
       if (!ctm) return null;
-      const p = pt.matrixTransform(ctm.inverse());
-      const padX = Number(el.dataset.padX);
-      const padY = Number(el.dataset.padY);
-      const scale = Number(el.dataset.scale);
-      const roomH = Number(el.dataset.roomh);
-      if (!(scale > 0)) return null;
-      return { x: p.x / scale - padX, y: roomH - (p.y / scale - padY) };
+      const inverse = ctm.inverse();
+      const { padX, padY, scale, roomh } = svg.dataset;
+      return function (ev) {
+        const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(inverse);
+        return { x: p.x / Number(scale) - Number(padX), y: Number(roomh) - (p.y / Number(scale) - Number(padY)) };
+      };
     }
 
     function hideMenu() {
@@ -107,7 +50,7 @@
       }).join("");
       menu.hidden = false;
       const x = Math.min(ev.clientX, window.innerWidth - 240);
-      const y = Math.min(ev.clientY, window.innerHeight - 40 - rows.length * 36);
+      const y = Math.max(8, Math.min(ev.clientY, window.innerHeight - menu.offsetHeight - 8));
       menu.style.left = x + "px";
       menu.style.top = y + "px";
       menu.onclick = function (event) {
@@ -121,15 +64,20 @@
 
     host.addEventListener("pointerdown", function (ev) {
       if (ev.button !== 0) return;
-      const meter = toMeter(ev);
-      if (!meter) return;
+      if (drag) return;
+      const transform = meterTransform();
+      if (!transform) return;
+      const meter = transform(ev);
+      if (api.place(meter, ev.target)) { ev.preventDefault(); return; }
       const state = api.get();
       const vertex = ev.target.closest("[data-vertex]");
       const edge = ev.target.closest("[data-edge]");
       const resize = ev.target.closest("[data-resize]");
       const obs = ev.target.closest("[data-obs]");
-      const wall = ev.target.closest("[data-wall]");
-      if (vertex) {
+      const marker = ev.target.closest("[data-marker]");
+      if (marker) {
+        drag = { kind: "marker", key: marker.dataset.marker, start: meter, moved: false };
+      } else if (vertex) {
         drag = { kind: "vertex", index: Number(vertex.getAttribute("data-vertex")), start: meter, shape: clonePts(state.shape), moved: false };
         api.select({ kind: "vertex", index: drag.index });
       } else if (resize) {
@@ -141,26 +89,28 @@
       } else if (edge) {
         drag = { kind: "edge", index: Number(edge.getAttribute("data-edge")), axis: edge.getAttribute("data-axis"), start: meter, shape: clonePts(state.shape), moved: false };
         api.select({ kind: "room" });
-      } else if (wall) {
-        drag = { kind: "wall", wall: wall.getAttribute("data-wall"), start: meter, moved: false };
       } else if (ev.target.closest("[data-room]")) {
         api.select(null);
         return;
       } else return;
+      drag.transform = transform;
+      drag.pointerId = ev.pointerId;
       hideMenu();
       ev.preventDefault();
     });
 
     window.addEventListener("pointermove", function (ev) {
-      if (!drag) return;
-      const meter = toMeter(ev);
-      if (!meter) return;
+      if (!drag || drag.pointerId !== ev.pointerId) return;
+      const meter = drag.transform(ev);
       const fine = ev.shiftKey;
       drag.moved = drag.moved || Math.hypot(meter.x - drag.start.x, meter.y - drag.start.y) > 0.03;
-      if (drag.kind === "vertex") {
+      if (!drag.moved) return;
+      if (drag.kind === "marker") {
+        api.previewPoint(drag.key, { x: snap(meter.x, true), y: snap(meter.y, true) });
+      } else if (drag.kind === "vertex") {
         const next = clonePts(drag.shape);
         next[drag.index] = { x: snap(meter.x, fine), y: snap(meter.y, fine) };
-        if (shapeOk(next)) api.previewShape(next);
+        if (WF.validShape(next)) api.previewShape(next);
       } else if (drag.kind === "edge") {
         const next = clonePts(drag.shape);
         const i = drag.index;
@@ -177,50 +127,44 @@
           next[i] = { x: drag.shape[i].x + dx, y: drag.shape[i].y + dy };
           next[j] = { x: drag.shape[j].x + dx, y: drag.shape[j].y + dy };
         }
-        if (shapeOk(next)) api.previewShape(next);
+        if (WF.validShape(next)) api.previewShape(next);
       } else if (drag.kind === "obs") {
         const src = drag.items[drag.index];
         if (!src) return;
         const dx = snap(meter.x - drag.start.x, fine);
         const dy = snap(meter.y - drag.start.y, fine);
         const list = cloneItems(drag.items);
-        list[drag.index] = { name: src.name, x: src.x + dx, y: src.y + dy, w: src.w, h: src.h };
+        list[drag.index] = Object.assign({}, src, { x: src.x + dx, y: src.y + dy });
         api.previewItems(list);
       } else if (drag.kind === "resize") {
         const src = drag.items[drag.index];
         if (!src) return;
-        const x = src.x;
-        const y = src.y;
-        const right = src.x + src.w;
-        const top = src.y + src.h;
-        const px = snap(meter.x, fine);
-        const py = snap(meter.y, fine);
-        let nx = x;
-        let ny = y;
-        let nw = src.w;
-        let nh = src.h;
+        const cx = src.x + src.w / 2;
+        const cy = src.y + src.h / 2;
+        const p = WF.rotate(meter, cx, cy, -(src.angle || 0));
         const corner = drag.corner;
-        if (corner === "se" || corner === "ne") nw = Math.max(0.3, px - x);
-        if (corner === "sw" || corner === "nw") { nx = px; nw = Math.max(0.3, right - px); }
-        if (corner === "ne" || corner === "nw") nh = Math.max(0.3, py - y);
-        if (corner === "se" || corner === "sw") { ny = py; nh = Math.max(0.3, top - py); }
+        const nw = Math.max(0.15, 2 * snap((p.x - cx) * (corner.includes("e") ? 1 : -1), fine));
+        const nh = Math.max(0.15, 2 * snap((p.y - cy) * (corner.includes("n") ? 1 : -1), fine));
         const list = cloneItems(drag.items);
-        list[drag.index] = { name: src.name, x: nx, y: ny, w: nw, h: nh };
+        list[drag.index] = Object.assign({}, src, { x: cx - nw / 2, y: cy - nh / 2, w: nw, h: nh });
         api.previewItems(list);
       }
     });
 
-    window.addEventListener("pointerup", function () {
-      if (!drag) return;
-      const finished = drag;
+    function finish(ev) {
+      if (!drag || drag.pointerId !== ev.pointerId) return;
+      const changed = drag.moved;
       drag = null;
-      if (finished.kind === "wall" && !finished.moved) api.setWall(finished.wall);
-      else api.commit();
-    });
+      if (changed) api.commit();
+    }
+
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
 
     host.addEventListener("contextmenu", function (ev) {
       ev.preventDefault();
-      const meter = toMeter(ev);
+      const transform = meterTransform();
+      const meter = transform && transform(ev);
       const vertex = ev.target.closest("[data-vertex]");
       const edge = ev.target.closest("[data-edge]");
       const obs = ev.target.closest("[data-obs]");
@@ -231,7 +175,9 @@
         rows.push({ label: "Убрать угол", run: function () { api.removeVertex(index); } });
       } else if (edge) {
         const index = Number(edge.getAttribute("data-edge"));
-        rows.push({ label: "Добавить угол", run: function () { api.insertVertex(index, meter); } });
+        rows.push({ label: "Добавить точку", run: function () { api.insertVertex(index, meter); } });
+        rows.push({ label: "Полукруглый вырез", run: function () { api.arc(index, true); } });
+        rows.push({ label: "Полукруглый выступ", run: function () { api.arc(index, false); } });
       } else if (obs) {
         const index = Number(obs.getAttribute("data-obs"));
         rows.push({ label: "Удалить предмет", run: function () { api.removeItem(index); } });
@@ -239,7 +185,7 @@
         WF.FURNITURE.forEach(function (item) {
           rows.push({
             label: "Поставить: " + item.name,
-            run: function () { api.addItem({ name: item.name, w: item.w, h: item.h, x: meter.x, y: meter.y }); }
+            run: function () { api.addItem(Object.assign({}, item, { x: meter.x, y: meter.y })); }
           });
         });
       }
