@@ -6,7 +6,7 @@
   <title>Калькулятор тёплого пола · План и смета</title>
   <meta name="description" content="Подберите нагревательный мат или кабель по плану комнаты и получите смету в белорусских рублях.">
   <meta name="theme-color" content="#14342e">
-  <link rel="stylesheet" href="css/style.css?v=4">
+  <link rel="stylesheet" href="css/style.css?v=6">
 </head>
 <body>
   <a class="skip-link" href="#roomSettings">Перейти к настройкам</a>
@@ -174,7 +174,10 @@
       <div class="live-card">
         <div class="plan-head">
           <h2>План комнаты</h2>
-          <span class="area-tag" id="areaTag">Площадь —</span>
+          <div class="plan-areas">
+            <span class="area-tag" id="heatingAreaTag">Обогрев S′ —</span>
+            <span class="area-tag area-tag-muted" id="areaTag">Доступно —</span>
+          </div>
         </div>
         <p class="hint">Перетаскивайте стены и предметы. Shift включает шаг 1 см.</p>
         <div class="add-tools">
@@ -198,7 +201,15 @@
           </div>
           <p id="planAction" class="hint" role="status" hidden></p>
         </details>
-        <div id="livePlan"></div>
+        <div class="zoom-toolbar" role="group" aria-label="Масштаб плана">
+          <button class="ghost" id="zoomOut" type="button" aria-label="Уменьшить масштаб" aria-controls="planViewport">−</button>
+          <button class="ghost" id="zoomReset" type="button" aria-label="Сбросить масштаб плана" aria-controls="planViewport">100%</button>
+          <button class="ghost" id="zoomIn" type="button" aria-label="Увеличить масштаб" aria-controls="planViewport">+</button>
+          <button class="ghost" id="zoomPan" type="button" aria-pressed="false" aria-controls="planViewport" disabled>Перемещать вид</button>
+        </div>
+        <div class="plan-viewport" id="planViewport" tabindex="0" role="region" aria-label="Прокручиваемый план комнаты">
+          <div class="plan-canvas" id="livePlan"></div>
+        </div>
         <div class="legend">
           <span><i style="background:#c24d24"></i>нагреватель</span>
           <span><i style="background:#d9cbb8"></i>предметы и отступы</span>
@@ -238,14 +249,15 @@
   <button class="dock" id="dock" type="button" hidden>Смотреть ответ</button>
   <div id="menu" class="menu" hidden></div>
 
-  <script src="js/price-list.js?v=4"></script>
+  <script src="js/price-list.js?v=6"></script>
   <script src="js/data.js?v=4"></script>
   <script src="js/geometry.js?v=4"></script>
   <script src="js/route.js"></script>
   <script src="js/mat-layout.js?v=5"></script>
-  <script src="js/calc.js?v=5"></script>
+  <script src="js/calc.js?v=6"></script>
   <script src="js/layout.js?v=5"></script>
   <script src="js/edit.js"></script>
-  <script src="js/ui.js?v=5"></script>
+  <script src="js/plan-zoom.js?v=6"></script>
+  <script src="js/ui.js?v=6"></script>
 </body>
 </html>

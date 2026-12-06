@@ -732,13 +732,19 @@
   function methodLines(ctx, best) {
     const loss = ctx.loss;
     const lines = [
-      { name: "Площадь", text: "Комната " + ru(ctx.input.length, 2) + " × " + ru(ctx.input.width, 2) + " м = " + ru(ctx.roomArea, 2) + " м². К укладке " + ru(ctx.area, 2) + " м² после вычета препятствий и отступов." },
+      { name: "Площадь пола", text: "По контуру комнаты " + ru(ctx.roomArea, 2) + " м². После учёта выбранной зоны, препятствий и отступов доступно " + ru(ctx.area, 2) + " м²." },
       { name: "Теплопотери", text: "Q = 1,1 × (ограждения + 0,34 × n × V × ΔT) = " + ru(loss.watts, 0) + " Вт. ΔT = " + ru(loss.delta, 0) + " °C, объём " + ru(loss.volume, 1) + " м³, окна " + ru(loss.windows, 1) + " м², n = " + ru(loss.airChange, 1) + ". Утепление: " + loss.uName + "." },
       { name: "Поверхность", text: "q = 8,92 × (t_пола − t_воздуха)^1,1 = " + ru(ctx.qSurface, 0) + " Вт/м² при пределе " + ru(ctx.limitC, 0) + " °C и воздухе " + ru(loss.air, 0) + " °C. Выше этого пол в комнату стабильно не отдаёт." },
       { name: "Доля вверх", text: "Из ватт секции в комнату уходит около " + ru(ctx.eta * 100, 0) + " %. Остальное греет перекрытие. Доля зависит от утеплителя под нагревателем." }
     ];
-    if (best && best.stepCm) {
-      lines.push({ name: "Шаг", text: "Расстояние между параллельными витками " + ru(best.stepCm, 1) + " см. Для оценки площади обогрева длина нагревательной части умножается на шаг." });
+    if (best) {
+      const length = best.products.reduce(function (sum, p) { return sum + (p.length || 0); }, 0);
+      lines.push({
+        name: "Площадь обогрева S′",
+        text: best.stepCm
+          ? "Оценка по длине греющей части и шагу: " + ru(length, 1) + " м × " + ru(best.stepCm, 1) + " см / 100 = " + ru(best.covered, 2) + " м²."
+          : "Суммарная площадь сетки уложенных матов: " + ru(best.covered, 2) + " м²."
+      });
     }
     return lines;
   }

@@ -3,6 +3,7 @@
   const TYPE = { mat: "Мат", cable: "Кабель" };
   const currency = new Intl.NumberFormat("ru-BY", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
   let toastTimer = 0;
+  let syncPlanSize;
   let forceLine = null;
   let timer = 0;
   let shape = null;
@@ -303,8 +304,8 @@
       '<button type="button" id="downloadBtn" class="ghost">Скачать</button><button type="button" id="printBtn" class="ghost">Печать</button></div></div>' +
       (result.input.forceLine ? '<button class="text-btn" type="button" id="clearForce">← Вернуть рекомендацию</button>' : "") +
       '<div class="estimate-grid"><div><div class="metrics">' +
-      metric("Под нагревателем", ru(b.covered, 2) + " м²", ru(b.roomShare * 100) + "% площади комнаты") +
-      metric("Свободная зона", ru(result.area, 2) + " м²", "из " + ru(result.roomArea, 2) + " м²") +
+      metric("Площадь обогрева S′", ru(b.covered, 2) + " м²", ru(b.roomShare * 100) + "% площади комнаты") +
+      metric("Доступно под укладку", ru(result.area, 2) + " м²", "из " + ru(result.roomArea, 2) + " м² пола") +
       metric("Шаг укладки", stepText, (b.type === "mat" ? "Рулонов: " : "Секций: ") + b.pieceCount) + '</div>' +
       '<article class="verdict ' + esc(v.level) + '"><h3>' + esc(v.title) + '</h3><p>' + esc(v.lead) + '</p></article></div>' +
       cost + '</div>' + warningsHtml(result.warnings) + piecesTable(b) +
@@ -326,7 +327,8 @@
     const q = b.quote;
     return [
       "Смета тёплого пола · " + b.title,
-      "Зона: " + ru(b.covered, 2) + " м² из " + ru(result.roomArea, 2) + " м² пола.",
+      "Площадь обогрева S′: " + ru(b.covered, 2) + " м² (" + ru(b.roomShare * 100) + "% площади комнаты).",
+      "Доступно под укладку: " + ru(result.area, 2) + " м² из " + ru(result.roomArea, 2) + " м² пола.",
       "", ...b.pieces.map(function (p) { return p.name + (p.article ? " (" + p.article + ")" : "") + " · " + p.qty + " × " + money(p.price); }),
       "", ...quoteLines(q).map(function ([label, value]) { return label + ": " + value; }),
       (q.complete ? "Итого по прайсу: " : "Известная сумма: ") + money(q.total),
@@ -347,11 +349,10 @@
     const rows = products.map(function ({ product: p, tapeIncluded }) {
       return "<tr><td><strong>" + esc(p.name) + "</strong>" + (p.article ? "<small>" + esc(p.article) + "</small>" : "") +
         "</td><td>" + ru(p.power) + " Вт</td><td>" + money(p.price) + "</td><td>" +
-        (p.install === null ? "Уточнить" : money(p.install)) + "</td><td>" +
         (p.tape === null ? "Уточнить" : p.tape ? money(p.tape) : tapeIncluded ? "В комплекте" : "—") + "</td></tr>";
     }).join("");
     el("catalogCount").textContent = "Найдено позиций: " + products.length;
-    el("catalogRows").innerHTML = products.length ? table(["Нагреватель", "Мощность", "Цена", "Монтаж", "Лента"], rows, "Доступные нагреватели") :
+    el("catalogRows").innerHTML = products.length ? table(["Нагреватель", "Мощность", "Цена", "Лента"], rows, "Доступные нагреватели") :
       '<p class="hint empty-list">Попробуйте другой запрос или выберите все марки.</p>';
   }
 
@@ -371,7 +372,9 @@
   }
 
   function paintPlan(result) {
-    el("livePlan").innerHTML = WF.draw(result, { interactive: true, selection: selection });
+    const canvas = el("livePlan");
+    canvas.innerHTML = WF.draw(result, { interactive: true, selection: selection });
+    syncPlanSize(canvas.querySelector("svg"));
     syncInspector();
     renderChips();
   }
@@ -395,7 +398,8 @@
     latest = result;
     forceLine = result.input.forceLine || null;
     paintPlan(result);
-    el("areaTag").textContent = Number.isFinite(result.area) ? ru(result.area, 2) + " м² свободно" : "Площадь —";
+    el("heatingAreaTag").textContent = result.best ? "Обогрев S′ " + ru(result.best.covered, 2) + " м²" : "Обогрев S′ —";
+    el("areaTag").textContent = Number.isFinite(result.area) ? "Доступно " + ru(result.area, 2) + " м²" : "Доступно —";
     const line = document.getElementById("liveLine");
     const dock = document.getElementById("dock");
     if (!result.ok) {
@@ -609,6 +613,7 @@
   };
 
   function boot() {
+    syncPlanSize = WF.bindPlanZoom();
     let restorePlan = null;
     window.addEventListener("beforeprint", function () {
       const plan = el("printPlan");

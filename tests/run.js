@@ -116,10 +116,23 @@ const grandQuote = WF.quoteFor([Object.assign({}, grand, { qty: 1 })], true);
 assert(grand.area === 0.75 && grandQuote.total === grand.price + (grand.install || 0) && grandQuote.installMissing === (grand.install === null),
   "Grand Meyer: физическая площадь и известная цена, отсутствующий монтаж не выдается за бесплатный");
 const ecoCable = inventory.get("tt-ecocab").products[3];
-assert(ecoCable.tape === 0 && WF.quoteFor([Object.assign({}, ecoCable, { qty: 1 })], true).total === ecoCable.price + (ecoCable.install || 0),
-  "ECOCAB: лента уже в комплекте");
+assert(ecoCable.tape === 12 && WF.quoteFor([Object.assign({}, ecoCable, { qty: 1 })], false).total === ecoCable.price + 12,
+  "ECOCAB: стоимость ленты по новому прайсу добавляется к цене кабеля");
+const mat7 = inventory.get("wh-mat-200").products.find(function (p) { return p.area === 7; });
+assert(mat7?.power === 1400 && mat7.price === 1050, "WÄRMEHAUS MAT 200W PRO 7 м² добавлен в ассортимент");
+const confirmedWhCable = inventory.get("wh-cab-17").products;
+assert(confirmedWhCable.some(function (p) { return p.length === 16 && p.power === 240 && p.price === 310 && p.tape === 15; }) &&
+  confirmedWhCable.some(function (p) { return p.length === 39 && p.power === 560 && p.price === 520 && p.tape === 30; }),
+  "подтверждённые секции WÄRMEHAUS на 240 и 560 Вт добавлены с ценой ленты");
+const thc20 = inventory.get("gm-thc20");
+assert(thc20?.products.length === 11 && thc20.products.every(function (p) { return p.tape === null && p.install === null; }),
+  "Grand Meyer THC20 доступен по прайсу, отсутствующие цены на ленту и работу не выдуманы");
+assert(!WF.calculate({ length: 4, width: 3, system: "cable", screed: "no" }).options.some(function (o) { return o.lineId === "gm-thc20"; }),
+  "Grand Meyer THC20 предлагается только когда разрешена стяжка");
 assert(bath.best.pieces.every(function (p) { return skuSet.has(p.sku); }) && bath.best.quote.total ===
   bath.best.quote.product + bath.best.quote.tape + bath.best.quote.install, "смета ванной из строк прайса");
+assert(bath.method.some(function (line) { return line.name === "Площадь обогрева S′" && line.text.includes("сетки"); }),
+  "в отчёте есть расчёт площади обогрева для мата");
 const energyZero = WF.calculate(Object.assign({}, WF.EXAMPLES.bath, { tariff: 0 }));
 assert(energyZero.best.energy.costComfort === 0, "нулевой тариф не теряется");
 const noFurniture = WF.calculate(Object.assign({}, sizeCase, { areaMode: "percent", percent: 100 }));
